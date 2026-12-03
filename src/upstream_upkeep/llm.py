@@ -64,6 +64,17 @@ def _pick(urls: list[str], api_key: str, model: str) -> tuple[str, dict]:
     return url, _picked["seen"]
 
 
+MODELS_OFF = "model calls are switched off (Settings → Model calls)"
+
+
+def models_on() -> bool:
+    """The Model calls switch: off stops every model call (chat, memory, day logs) without stopping the app.
+    Saved in settings, so it survives a restart; UPSTREAM_MODEL_CALLS=off forces it off."""
+    if os.environ.get("UPSTREAM_MODEL_CALLS", "").strip().lower() == "off":
+        return False
+    return store.settings().get("model_calls", "on") != "off"
+
+
 def config() -> dict:
     """The LLM connection: env override, then the app's saved settings.
 
@@ -457,6 +468,8 @@ def chat(repo_id: str, message: str, session_id: str | None = None, attachments:
     repo = store.chat_owner(repo_id)
     if not repo:
         return {"ok": False, "error": "repo not found"}
+    if not models_on():
+        return {"ok": False, "error": MODELS_OFF, "reply": ""}
     session = store.get_session(repo_id, session_id)
     cfg = config()
     repo = task_repo(repo, session)

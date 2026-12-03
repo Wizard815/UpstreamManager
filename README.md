@@ -92,6 +92,13 @@ uv run pytest                              # tests (node runs the Markdown rende
 The model connection is the app's own setting (LLM Settings page): any
 OpenAI-compatible server, such as llama-server, llama-swap or Argos.
 
+**Model calls** (top of Settings) is an off switch for every model call the
+app makes: chat, memory and day logs. Off sends nothing to any server,
+without stopping the app; fetching, checks and approvals keep working. It is
+saved, so it stays off after a restart. `GET /api/model-calls`, `PUT` with
+`{"on": false}` (agents can't flip it). `UPSTREAM_MODEL_CALLS=off` in `.env`
+forces it off.
+
 ## Using it
 
 - **Repos**: what is behind, what waits for your approval, and what needs

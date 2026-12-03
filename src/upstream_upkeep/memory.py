@@ -326,6 +326,8 @@ def _complete(system: str, user: str, max_tokens: int, temperature: float = 0.1)
     """One chat-completion call to the app's own model connection."""
     import requests
     from . import llm
+    if not llm.models_on():
+        raise RuntimeError(llm.MODELS_OFF)
     cfg = llm.config()
     if not cfg.get("base_url") or not cfg.get("model"):
         raise RuntimeError("no model connection set (LLM Settings)")

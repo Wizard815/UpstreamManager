@@ -3331,6 +3331,25 @@ _LLM_ENV = {"base_url": "UPSTREAM_LLM_BASE_URL", "model": "UPSTREAM_LLM_MODEL", 
             "fallback_urls": "UPSTREAM_LLM_FALLBACK_URLS"}
 
 
+@flask_app.route("/api/model-calls")
+def api_model_calls():
+    from . import llm
+    forced = os.environ.get("UPSTREAM_MODEL_CALLS", "").strip().lower() == "off"
+    return jsonify({"ok": True, "on": llm.models_on(), "forced_off": forced})
+
+
+@flask_app.route("/api/model-calls", methods=["PUT", "POST"])
+def api_set_model_calls():
+    """The Model calls switch: off stops every model call (chat, memory, day logs), not the app."""
+    if (refused := _user_only("Switching model calls")):
+        return refused
+    on = (request.get_json(force=True) or {}).get("on")
+    if not isinstance(on, bool):
+        return jsonify({"ok": False, "error": 'send {"on": true} or {"on": false}'}), 400
+    save_settings({"model_calls": "on" if on else "off"})
+    return api_model_calls()
+
+
 @flask_app.route("/api/settings")
 def api_settings():
     return jsonify(_public_settings())

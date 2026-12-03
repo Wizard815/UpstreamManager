@@ -2219,6 +2219,27 @@ async function renderRequests() {
 }
 
 // Settings -> Notifications: where alerts go (ntfy, Gotify, a webhook) and which kinds go there.
+// The Model calls switch: off stops every model call (chat, memory, day logs) without stopping the app.
+async function modelCallsCard() {
+  const card = el("div", { class: "repo-card", id: "model-calls", style: "margin-top:16px" })
+  const m = await api(apiUrl("/api/model-calls")).catch(() => null)
+  if (!m) return card
+  const note = el("p", { class: "muted small", role: "status", "aria-live": "polite" })
+  const btn = el("button", { class: m.on ? "btn" : "btn danger", role: "switch", "aria-checked": String(m.on), "aria-labelledby": "mc-title", style: "min-height:44px;min-width:72px" }, m.on ? "On" : "Off")
+  const show = (on, forced) => {
+    btn.textContent = on ? "On" : "Off"; btn.setAttribute("aria-checked", String(on)); btn.className = on ? "btn" : "btn danger"; btn.disabled = !!forced
+    note.textContent = forced ? "Off: UPSTREAM_MODEL_CALLS=off is set in .env." : on ? "On. Off stops every model call (chat, memory, day logs) without stopping Upstream Manager, and stays off after a restart."
+      : "Off: nothing goes to a model. Fetching, checks and approvals keep working."
+  }
+  btn.onclick = async () => {
+    try { const r = await api(apiUrl("/api/model-calls"), { method: "PUT", body: JSON.stringify({ on: btn.getAttribute("aria-checked") !== "true" }) }); show(r.on, r.forced_off); toast(r.on ? "Model calls are on" : "Model calls are off") }
+    catch (e) { toast(e.message, "error") }
+  }
+  show(m.on, m.forced_off)
+  card.append(el("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:12px" }, el("h3", { id: "mc-title", style: "margin:0" }, "Model calls"), btn), note)
+  return card
+}
+
 async function notifyCard() {
   const card = el("div", { class: "repo-card", id: "notifications", style: "margin-top:16px" })
   const n = await api(apiUrl("/api/notify/settings")).catch(() => null)
@@ -2262,6 +2283,7 @@ async function renderSettings() {
   content.append(el("h1", { class: "page", style: "margin-bottom:12px" }, "Settings"))
   const card = el("div", { class: "repo-card", style: "margin-top:16px" }, loading())
   content.append(card)
+  modelCallsCard().then(c => content.insertBefore(c, card))
   notifyCard().then(c => { content.insertBefore(c, card.nextSibling); if (location.hash === "#notifications") c.scrollIntoView() })
   try {
     const local = await api(apiUrl('/api/settings'))
