@@ -323,7 +323,8 @@ def day_logs(repo_id: str, days: list[str]) -> list[dict]:
 
 # ------------------------------------------------------------- model calls
 def _complete(system: str, user: str, max_tokens: int, temperature: float = 0.1) -> str:
-    """One chat-completion call to the app's own model connection."""
+    """One chat-completion call to the app's own model connection. Memory work
+    (facts from a chat, day logs, cleanup) has nobody waiting: low priority."""
     import requests
     from . import llm
     if not llm.models_on():
@@ -332,7 +333,7 @@ def _complete(system: str, user: str, max_tokens: int, temperature: float = 0.1)
     if not cfg.get("base_url") or not cfg.get("model"):
         raise RuntimeError("no model connection set (LLM Settings)")
     resp = requests.post(
-        f"{cfg['base_url']}/chat/completions", headers=llm._headers(cfg["api_key"]), timeout=llm.TIMEOUT,
+        f"{cfg['base_url']}/chat/completions", headers=llm._headers(cfg["api_key"], background=True), timeout=llm.TIMEOUT,
         json={"model": cfg["model"], "temperature": temperature, "max_tokens": max_tokens,
               "chat_template_kwargs": {"enable_thinking": False},
               "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]},

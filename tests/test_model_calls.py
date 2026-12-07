@@ -23,3 +23,18 @@ def test_model_calls_switch_stops_chat_before_anything_is_sent(client, repos, mo
 def test_model_calls_env_forces_it_off(client, monkeypatch):
     monkeypatch.setenv("UPSTREAM_MODEL_CALLS", "off")
     assert client.get("/api/model-calls").get_json() == {"ok": True, "on": False, "forced_off": True}
+
+
+def test_model_calls_tell_argos_the_app_and_memory_work_goes_low(client, monkeypatch):
+    """Argos's scheduler: every call names the app; memory work has nobody waiting (low)."""
+    assert llm._headers("k") == {"X-Argos-App": "upstream-manager", "Authorization": "Bearer k"}
+    seen = []
+
+    class R:
+        def raise_for_status(self): pass
+        def json(self): return {"choices": [{"message": {"content": "ok"}}]}
+    monkeypatch.setattr(llm, "config", lambda: {"base_url": "http://argos/v1", "model": "m", "api_key": ""})
+    import requests
+    monkeypatch.setattr(requests, "post", lambda *a, **k: seen.append(k["headers"]) or R())
+    assert memory._complete("s", "u", 10) == "ok"
+    assert seen == [{"X-Argos-App": "upstream-manager", "X-Argos-Priority": "low"}]

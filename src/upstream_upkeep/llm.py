@@ -96,8 +96,17 @@ def config() -> dict:
     return cfg
 
 
-def _headers(api_key: str) -> dict:
-    return {"Authorization": f"Bearer {api_key}"} if api_key else {}
+def _headers(api_key: str, background: bool = False) -> dict:
+    """Headers for a model call. Argos shows usage and applies rules per app by
+    X-Argos-App; X-Argos-Priority: low tells its scheduler nobody is waiting, so
+    it never unloads another app's model for the call (it waits for room).
+    Other OpenAI-compatible servers ignore both."""
+    h = {"X-Argos-App": "upstream-manager"}
+    if background:
+        h["X-Argos-Priority"] = "low"
+    if api_key:
+        h["Authorization"] = f"Bearer {api_key}"
+    return h
 
 
 SYSTEM_PROMPT = """You are the assistant inside Upstream Manager, a web app that watches one git repository and its upstreams.

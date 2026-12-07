@@ -99,6 +99,13 @@ saved, so it stays off after a restart. `GET /api/model-calls`, `PUT` with
 `{"on": false}` (agents can't flip it). `UPSTREAM_MODEL_CALLS=off` in `.env`
 forces it off.
 
+Every model call sends `X-Argos-App: upstream-manager`, so Argos shows this
+app's usage and applies its rules to it alone. Memory work (facts from a
+chat, day logs, cleanup) also sends `X-Argos-Priority: low`: Argos never
+unloads another app's model for it, it waits for room. Chat sends no
+priority. Other servers ignore both headers. See Argos's
+[apps and the scheduler](https://github.com/Wizard815/argos/blob/main/docs/kb/guides/routing/apps-and-the-scheduler.md).
+
 ## Using it
 
 - **Repos**: what is behind, what waits for your approval, and what needs
