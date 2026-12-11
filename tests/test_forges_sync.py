@@ -511,3 +511,32 @@ def test_live_forgejo_lists_repos():
     if repos:
         r = repos[0]
         assert f.get_repo(r.ref.owner, r.ref.name).ref == r.ref
+
+
+# ------------------------------------------------------------------ the sandbox demo, end to end
+def test_sandbox_demo_end_to_end(tmp_path):
+    """scripts/forge_sandbox.py: two Forgejo-compatible servers over real git repos, the real CLI against them.
+    Runs in its own process because it points the app's environment at the sandbox."""
+    import subprocess
+    import sys
+    from pathlib import Path
+    script = Path(__file__).resolve().parents[1] / "scripts" / "forge_sandbox.py"
+    r = subprocess.run([sys.executable, str(script), "demo", "--dir", str(tmp_path / "sb")],
+                       capture_output=True, text=True, timeout=600, encoding="utf-8", errors="replace")
+    out = r.stdout
+    assert r.returncode == 0, r.stderr[-2000:]
+    assert "Dry run: 3 action(s) planned" in out
+    assert "Applied 4 of 4 action(s)." in out
+    after = out.split("repos status  (afterwards)", 1)[1]
+    assert "whisper.cpp" in after and "diverged" in after                 # never touched
+    tail = out.split("read with git", 1)[1]
+    sha = {}
+    for line in tail.splitlines():
+        bits = line.split()
+        if len(bits) == 3 and ":" in bits[1]:
+            sha[f"{bits[0]} {bits[1]}"] = bits[2]
+    assert sha["forgejo demo/llama.cpp:main"] == sha["forgejo ggml/llama.cpp:main"]
+    assert sha["forgejo demo/whisper.cpp:main"] != sha["forgejo ggerganov/whisper.cpp:main"]
+    assert sha["forgejo demo/hermes-agent:main"] == sha["codeberg demo/hermes-agent:main"]
+    assert sha["forgejo demo/PLEX-ANIME:main"] == sha["codeberg demo/PLEX-ANIME:main"]
+    assert "force" not in out.lower()

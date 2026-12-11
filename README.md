@@ -625,6 +625,16 @@ Forges: GitHub uses the saved token, else the GitHub CLI's login (`gh auth token
 `--apply` on Forgejo needs `write:repository`). More instances:
 `UPSTREAM_EXTRA_FORGES="codeberg=https://codeberg.org"` with `UPSTREAM_FORGE_TOKEN_CODEBERG`.
 
+### Try it in a sandbox first
+
+`uv run python scripts/forge_sandbox.py demo` starts two small Forgejo-compatible servers on
+127.0.0.1, backed by real git repos in a temporary folder, with a made-up set of forks and mirrors
+(one behind, one diverged, one level, a pull mirror, a failing push mirror). It then runs `repos status`,
+the dry run, `repos sync --apply` and `repos status` again, and prints each branch head as git sees it.
+Your real repos and tokens aren't touched. Add `--old-forgejo` to see the git route that's used on servers
+without `merge-upstream`. To use the web page with the same setup, run `... forge_sandbox.py serve` and
+open http://127.0.0.1:5077/inventory.
+
 ## Test somewhere clean (forge runners and Studio sandboxes)
 
 The Publish tab's **Test somewhere clean** card runs a command on what is

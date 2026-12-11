@@ -375,6 +375,19 @@ def _apply_ff(st: Status, a: dict, forges: list[Forge]) -> ActionResult:
 
 
 # ------------------------------------------------------------------ text report
+def _copies_text(c: dict) -> str:
+    """One line on how two copies of a repo compare, e.g. 'forgejo:me/x:main has 1 commit codeberg:me/x:main lacks'."""
+    a, b, state = c.get("a"), c.get("b"), c.get("state")
+    if state == "error":
+        return f"{a} vs {b}: couldn't compare ({c.get('detail')})"
+    if state == "up-to-date":
+        return f"{a} and {b} are the same"
+    if state == "unrelated":
+        return f"{a} and {b} share no history"
+    parts = [f"{x} has {n} commit(s) {y} lacks" for x, y, n in ((a, b, c.get("a_has")), (b, a, c.get("b_has"))) if n]
+    return "; ".join(parts) or f"{a} vs {b}: {state}"
+
+
 def render(statuses: list[Status], verbose: bool = False) -> str:
     rows = [("REPO", "WHERE", "UPSTREAM", "BRANCHES", "NEEDS", "PLANNED")]
     for st in statuses:
@@ -408,7 +421,7 @@ def render(statuses: list[Status], verbose: bool = False) -> str:
                 lines.append(f"   your own branches: {', '.join(st.own_branches[:12])}"
                              + (" ..." if len(st.own_branches) > 12 else ""))
             if st.copies_agree:
-                lines.append(f"   copies: {st.copies_agree}")
+                lines.append(f"   copies: {_copies_text(st.copies_agree)}")
             for n in st.mirror_notes:
                 lines.append(f"   mirror: {n}")
             for a in st.actions:
