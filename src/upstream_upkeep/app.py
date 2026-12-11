@@ -29,6 +29,7 @@ import os
 import re
 import subprocess
 import threading
+import time
 from datetime import date
 from pathlib import Path
 from urllib.parse import urlparse
@@ -567,6 +568,70 @@ def _forge_remote(repo: dict, name: str | None) -> dict | None:
 def api_forge():
     return jsonify({"ok": True, "configured": forge.configured(), "url": forge.url() or None,
                     "hosts": sorted(forge.hosts()), "token": credentials.public()["forge_token"]["set"]})
+
+
+# ---------------------------------------------------------------- every repo on every forge
+_inventory_cache: dict = {}
+_inventory_lock = threading.Lock()
+
+
+def _inventory_args(d) -> dict:
+    names = d.get("repos")
+    if isinstance(names, str):
+        names = [n for n in names.split(",") if n.strip()]
+    return {"names": names or None, "needs": d.get("needs") or None, "forge": d.get("forge") or None,
+            "branches": d.get("branches") if d.get("branches") in ("default", "shared") else "shared"}
+
+
+@flask_app.route("/api/inventory")
+def api_inventory():
+    """Every repo on GitHub and the forges, its upstream and how far each branch is behind (read-only).
+    Kept for 10 minutes; ?refresh=1 builds it again."""
+    from . import sync
+    args = _inventory_args(request.args)
+    key = repr(sorted(args.items()))
+    with _inventory_lock:
+        hit = _inventory_cache.get(key)
+        if not hit or request.args.get("refresh") or time.time() - hit[0] > 600:
+            res = sync.run(dry_run=True, **args)
+            hit = (time.time(), {**res, "statuses": [s.to_dict() for s in res["statuses"]]})
+            _inventory_cache[key] = hit
+    return jsonify({"ok": True, "built_at": hit[0], **hit[1]})
+
+
+@flask_app.route("/api/inventory/sync", methods=["POST"])
+def api_inventory_sync():
+    """The fork sync. {"apply": false} (the default) returns the plan; {"apply": true} fast-forwards forks
+    that are only behind and runs stale mirrors (yours to start, not agents'). Never merges, deletes or
+    force-pushes."""
+    from . import sync
+    d = request.get_json(silent=True) or {}
+    apply = d.get("apply") is True
+    if apply and (refused := _user_only("Syncing forks on GitHub and the forge")):
+        return refused
+    res = sync.run(dry_run=not apply, **_inventory_args(d))
+    _inventory_cache.clear()
+    return jsonify({"ok": True, **res, "statuses": [s.to_dict() for s in res["statuses"]]})
+
+
+@flask_app.route("/inventory")
+def page_inventory():
+    """Forks & mirrors: the React app in static/repos-app (source in web/, built with `npm run build`)
+    over /api/inventory. Its assets are relative, so <base> points them at this app's static folder,
+    behind a proxy prefix too."""
+    from html import escape
+    from pathlib import Path
+    index = Path(__file__).parent / "static" / "repos-app" / "index.html"
+    if not index.is_file():
+        return ("The repos page isn't built: run `npm ci && npm run build` in web/.", 503,
+                {"Content-Type": "text/plain; charset=utf-8"})
+    base = escape(request.headers.get("X-Upstream-Base", "").rstrip("/"), quote=True)
+    page = index.read_text(encoding="utf-8")
+    page = page.replace('<meta name="upstream-base" content="" />',
+                        f'<meta name="upstream-base" content="{base}" />\n    <base href="{base}/static/repos-app/" />', 1)
+    resp = flask_app.response_class(page, mimetype="text/html")
+    resp.headers["Cache-Control"] = "no-cache"     # the hashed assets can be cached; the page must not be
+    return resp
 
 
 @flask_app.route("/api/repo/<repo_id>/home", methods=["POST"])
@@ -3734,6 +3799,7 @@ pre.term{margin:0;font:12px/1.35 var(--mono);white-space:pre-wrap;color:#cfd6e4}
   </a>
   <nav class="main" aria-label="Main">
     <a href="{{ base_url }}/repos" data-view="repos">Repos</a>
+    <a href="{{ base_url }}/inventory" data-view="inventory">Forks &amp; mirrors</a>
     <a href="{{ base_url }}/work" data-view="work">Work <span class="count" id="work-count"></span></a>
     <a href="{{ base_url }}/chats" data-view="chats">Chats</a>
     <a href="{{ base_url }}/references" data-view="references">References</a>

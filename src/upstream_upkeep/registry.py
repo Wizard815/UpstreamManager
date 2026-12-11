@@ -465,3 +465,79 @@ def groups() -> dict[str, list[str]]:
 
 def in_group(repo: dict, group: str | None) -> bool:
     return not group or group in (repo.get("groups") or [])
+
+
+# ------------------------------------------------------------------ fork parents from the forge
+def link_fork_parents(apply: bool = False, forges=None) -> list[str]:
+    """For each tracked clone whose origin is a fork on GitHub or Forgejo: make sure the fork's parent is
+    one of its upstreams, compared on a branch the parent really has (its default branch unless the
+    parent also has the focus branch). Before this, a clone of a fork only knew the remotes it was
+    cloned with, and every upstream was compared on the focus branch's name.
+
+    Dry run unless apply: returns one line per repo saying what it did or would do. Adding a git remote
+    and changing which branch an upstream is compared on are the only changes; nothing is fetched,
+    merged or pushed."""
+    from . import forges as forges_mod
+    forges = forges if forges is not None else forges_mod.configured()
+    out = []
+    verb = "added" if apply else "would add"
+    for repo in store.all_repos():
+        path = repo.get("path")
+        if not path or not gitops.is_git_repo(path):
+            continue
+        remotes = gitops.remotes(path)
+        hit = forges_mod.for_url(remotes.get("origin", ""), forges)
+        if not hit:
+            continue
+        forge, ref = hit
+        try:
+            info = forge.get_repo(ref.owner, ref.name)
+        except forges_mod.ForgeAPIError as e:
+            out.append(f"{repo['id']}: can't read {ref}: {e}")
+            continue
+        if not info or not info.fork or not info.parent:
+            continue
+        parent_url = info.parent_clone_url or forge.clone_url(info.parent)
+        parent_default = info.parent_default_branch
+        try:
+            parent_branches = {b.name for b in forge.list_branches(info.parent.owner, info.parent.name)}
+        except forges_mod.ForgeAPIError:
+            parent_branches = set()
+        focus = repo.get("focus_branch") or ""
+        branch = focus if focus in parent_branches else (parent_default or focus)
+        existing = next((n for n, u in remotes.items()
+                         if (r := forges_mod.for_url(u, forges)) and r[1] == info.parent), None)
+        ups = repo.get("upstreams") or []
+        if existing:
+            up = next((u for u in ups if u.get("name") == existing), None)
+            if up and up.get("branch") not in parent_branches and parent_branches and up.get("branch") != branch:
+                out.append(f"{repo['id']}: upstream {existing} compared on {up.get('branch')}, which {info.parent.full_name} "
+                           f"doesn't have: {'now' if apply else 'would be'} {branch}")
+                if apply:
+                    with store.lock:
+                        r = store.get_repo(repo["id"])
+                        for u in r.get("upstreams", []):
+                            if u.get("name") == existing:
+                                u["branch"] = branch
+                        _save_repo(r)
+            elif not up:
+                out.append(f"{repo['id']}: {verb} {existing} ({info.parent.full_name}) as an upstream on {branch}")
+                if apply:
+                    with store.lock:
+                        r = store.get_repo(repo["id"])
+                        r["upstreams"] = r.get("upstreams", []) + [
+                            {"name": existing, "url": remotes[existing], "branch": branch, "enabled": True}]
+                        _save_repo(r)
+            continue
+        name = "upstream" if "upstream" not in remotes else f"upstream-{info.parent.owner.lower()}"
+        out.append(f"{repo['id']}: {verb} remote {name} -> {parent_url} (fork parent), compared on {branch}")
+        if apply:
+            res = gitops._run(["git", "remote", "add", name, parent_url], cwd=path)
+            if res.returncode != 0:
+                out[-1] = f"{repo['id']}: git remote add {name} failed: {(res.stderr or '').strip()}"
+                continue
+            with store.lock:
+                r = store.get_repo(repo["id"])
+                r["upstreams"] = r.get("upstreams", []) + [{"name": name, "url": parent_url, "branch": branch, "enabled": True}]
+                _save_repo(r)
+    return out
