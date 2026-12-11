@@ -580,6 +580,51 @@ Deliveries are signed with a secret Upstream makes on first use, and unsigned
 ones get 401. If Forgejo refuses to deliver to that address, add the host to
 its `[webhook] ALLOWED_HOST_LIST`, e.g. `private` or the container name.
 
+## Every repo on GitHub and Forgejo, and keeping forks level
+
+Upstream Manager can also look at your **forges** rather than only your local clones: every repo
+you own on GitHub and on each Forgejo/Gitea, joined into one row per project, with its upstream
+and how far each branch is behind. No clone is needed.
+
+```bash
+upstream-manager repos forges            # the forges set up, and who each token belongs to
+upstream-manager repos status            # one row per repo; -v explains every repo that needs something
+upstream-manager repos status --needs behind --forge github
+upstream-manager repos sync              # the plan: what --apply would do (a dry run, changes nothing)
+upstream-manager repos sync --apply      # carry out the safe part of it
+upstream-manager repos link-parents      # give tracked clones of forks an `upstream` remote (add --apply)
+```
+
+(`uv run upstream-manager repos ...` from the project folder; `--json` for scripts.) The same is
+served as `GET /api/inventory` (read-only, kept 10 minutes, `?refresh=1`), `POST /api/inventory/sync`
+(`{"apply": true}` is yours alone; agents get the plan only) and the page **/inventory**.
+
+- **Where a repo lives.** *github only*, *forgejo only*, *on forgejo + github (pull mirror / push
+  mirror / mirrored both ways / not mirrored)*, or *local only*. Copies are joined by the forge's
+  mirror settings, by a tracked clone's remotes, and by the same name on two forges; copies with one
+  name whose histories share no commit are reported as different projects.
+- **Its upstream.** The fork parent GitHub or Forgejo records; else an upstream remote of a tracked
+  clone (a Forgejo copy of a GitHub project, say); else, for a pull mirror of someone else's
+  project, the mirror's source.
+- **Which branches.** The fork's default branch against the upstream's default branch, plus every
+  fork branch the upstream also has (fork-sync branches). `--branches default` checks only the first.
+  Pair other names by hand in the settings (`"sync_pairs": {"github:me/llama.cpp": {"gfx906": "master"}}`).
+  Your own branches (not upstream) are listed, never touched.
+- **How.** Through the forge's API inside one fork network; otherwise in a small local cache
+  (`<data>/forge-cache`, commits only, no files) that can compare any two git URLs.
+- **What `--apply` does**: fast-forwards a fork branch that is behind and has nothing of its own
+  (GitHub: a ref update with `force=false`; Forgejo: merge-upstream with `ff_only`; otherwise a
+  `git push` that is never forced, after checking again that it is a fast-forward), runs a
+  stale or failing mirror, and after moving a GitHub fork asks its Forgejo pull mirror to fetch.
+  Diverged branches are reported as *needs a merge* (use a merge workspace). Nothing is ever
+  merged, deleted or force-pushed by it, and archived repos are only reported.
+
+Forges: GitHub uses the saved token, else the GitHub CLI's login (`gh auth token`;
+`UPSTREAM_GITHUB_CLI_TOKEN=off` stops that). Forgejo is the home forge below
+(`UPSTREAM_FORGE_URL`, `UPSTREAM_FORGE_TOKEN`; reading needs `read:repository` and `read:user`,
+`--apply` on Forgejo needs `write:repository`). More instances:
+`UPSTREAM_EXTRA_FORGES="codeberg=https://codeberg.org"` with `UPSTREAM_FORGE_TOKEN_CODEBERG`.
+
 ## Test somewhere clean (forge runners and Studio sandboxes)
 
 The Publish tab's **Test somewhere clean** card runs a command on what is

@@ -29,6 +29,7 @@ import os
 import re
 import subprocess
 import threading
+import time
 from datetime import date
 from pathlib import Path
 from urllib.parse import urlparse
@@ -567,6 +568,91 @@ def _forge_remote(repo: dict, name: str | None) -> dict | None:
 def api_forge():
     return jsonify({"ok": True, "configured": forge.configured(), "url": forge.url() or None,
                     "hosts": sorted(forge.hosts()), "token": credentials.public()["forge_token"]["set"]})
+
+
+# ---------------------------------------------------------------- every repo on every forge
+_inventory_cache: dict = {}
+_inventory_lock = threading.Lock()
+
+
+def _inventory_args(d) -> dict:
+    names = d.get("repos")
+    if isinstance(names, str):
+        names = [n for n in names.split(",") if n.strip()]
+    return {"names": names or None, "needs": d.get("needs") or None, "forge": d.get("forge") or None,
+            "branches": d.get("branches") if d.get("branches") in ("default", "shared") else "shared"}
+
+
+@flask_app.route("/api/inventory")
+def api_inventory():
+    """Every repo on GitHub and the forges, its upstream and how far each branch is behind (read-only).
+    Kept for 10 minutes; ?refresh=1 builds it again."""
+    from . import sync
+    args = _inventory_args(request.args)
+    key = repr(sorted(args.items()))
+    with _inventory_lock:
+        hit = _inventory_cache.get(key)
+        if not hit or request.args.get("refresh") or time.time() - hit[0] > 600:
+            res = sync.run(dry_run=True, **args)
+            hit = (time.time(), {**res, "statuses": [s.to_dict() for s in res["statuses"]]})
+            _inventory_cache[key] = hit
+    return jsonify({"ok": True, "built_at": hit[0], **hit[1]})
+
+
+@flask_app.route("/api/inventory/sync", methods=["POST"])
+def api_inventory_sync():
+    """The fork sync. {"apply": false} (the default) returns the plan; {"apply": true} fast-forwards forks
+    that are only behind and runs stale mirrors (yours to start, not agents'). Never merges, deletes or
+    force-pushes."""
+    from . import sync
+    d = request.get_json(silent=True) or {}
+    apply = d.get("apply") is True
+    if apply and (refused := _user_only("Syncing forks on GitHub and the forge")):
+        return refused
+    res = sync.run(dry_run=not apply, **_inventory_args(d))
+    _inventory_cache.clear()
+    return jsonify({"ok": True, **res, "statuses": [s.to_dict() for s in res["statuses"]]})
+
+
+@flask_app.route("/inventory")
+def page_inventory():
+    """A plain table of /api/inventory: every repo, where it lives, its upstream, what it needs."""
+    return render_template_string(INVENTORY_PAGE)
+
+
+INVENTORY_PAGE = """<!doctype html><meta charset=utf-8><title>All repos - Upstream Manager</title>
+<style>body{font:14px system-ui,sans-serif;margin:20px;color:#222}table{border-collapse:collapse;width:100%}
+td,th{border-bottom:1px solid #ddd;padding:5px 8px;text-align:left;vertical-align:top}th{background:#f4f4f4;position:sticky;top:0}
+.ok{color:#2a7}.behind{color:#c80}.diverged,.errors{color:#c33}.differs,.attention{color:#a5a}small{color:#777}
+button{margin-right:6px}pre{white-space:pre-wrap;background:#f7f7f7;padding:8px}</style>
+<h2>All repos</h2>
+<p><button onclick="load(1)">Refresh</button><button onclick="plan()">Plan sync (dry run)</button>
+<button onclick="applySync()">Apply safe actions</button>
+<select id=needs onchange="draw()"><option value="">all</option><option>ok</option><option>behind</option>
+<option>diverged</option><option>differs</option><option>attention</option><option>errors</option></select>
+<span id=msg></span></p>
+<table><thead><tr><th>Repo</th><th>Where</th><th>Upstream</th><th>Branches</th><th>Needs</th><th>Planned</th></tr></thead>
+<tbody id=rows></tbody></table><pre id=out></pre>
+<script>
+let data=null;const esc=s=>String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+async function load(refresh){document.getElementById('msg').textContent=' loading (a first look at every repo can take a minute)...';
+ const r=await fetch('/api/inventory'+(refresh?'?refresh=1':''));data=await r.json();
+ document.getElementById('msg').textContent=' '+data.statuses.length+' repos'+(data.errors.length?' - '+data.errors.join('; '):'');draw()}
+function draw(){const f=document.getElementById('needs').value;
+ document.getElementById('rows').innerHTML=data.statuses.filter(s=>!f||s.needs==f).map(s=>`<tr><td><b>${esc(s.name)}</b><br><small>${s.copies.map(c=>esc(c.ref)).join('<br>')}${s.local.map(l=>'<br>'+esc(l.path)).join('')}</small></td>
+ <td>${esc(s.relation)}</td><td>${s.upstream?esc(s.upstream.ref||s.upstream.url)+' <small>('+esc(s.upstream.source)+')</small>':'-'}</td>
+ <td>${esc(s.summary)}${s.pairs.filter(p=>p.state!='up-to-date').map(p=>'<br><small>'+esc(p.fork_branch+' <- '+p.upstream_branch+': '+p.state+(p.ahead||p.behind?' (+'+p.ahead+'/-'+p.behind+')':'')+(p.detail?' '+p.detail:''))+'</small>').join('')}
+ ${s.mirror_notes.map(n=>'<br><small>'+esc(n)+'</small>').join('')}${s.errors.map(n=>'<br><small class=errors>'+esc(n)+'</small>').join('')}</td>
+ <td class="${s.needs}">${s.needs}</td><td>${s.actions.map(a=>esc(a.detail)).join('<br>')||'-'}</td></tr>`).join('')}
+async function plan(){await run(false)}
+async function applySync(){if(confirm('Fast-forward forks that are only behind, and run stale mirrors? Nothing is merged, deleted or force-pushed.'))await run(true)}
+async function run(apply){document.getElementById('msg').textContent=' working...';
+ const r=await fetch('/api/inventory/sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({apply})});
+ const d=await r.json();if(!d.ok){document.getElementById('msg').textContent=' '+d.error;return}data=d;draw();
+ document.getElementById('msg').textContent=apply?' applied':' plan ready (nothing changed)';
+ document.getElementById('out').textContent=apply?d.applied.map(a=>(a.result.ok?'ok  ':'NO  ')+a.repo+': '+a.detail+' -> '+a.result.detail).join('\n'):''}
+load(0)
+</script>"""
 
 
 @flask_app.route("/api/repo/<repo_id>/home", methods=["POST"])
