@@ -650,7 +650,7 @@ async function run(apply){document.getElementById('msg').textContent=' working..
  const r=await fetch('/api/inventory/sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({apply})});
  const d=await r.json();if(!d.ok){document.getElementById('msg').textContent=' '+d.error;return}data=d;draw();
  document.getElementById('msg').textContent=apply?' applied':' plan ready (nothing changed)';
- document.getElementById('out').textContent=apply?d.applied.map(a=>(a.result.ok?'ok  ':'NO  ')+a.repo+': '+a.detail+' -> '+a.result.detail).join('\n'):''}
+ document.getElementById('out').textContent=apply?d.applied.map(a=>(a.result.ok?'ok  ':'NO  ')+a.repo+': '+a.detail+' -> '+a.result.detail).join('\\n'):''}
 load(0)
 </script>"""
 

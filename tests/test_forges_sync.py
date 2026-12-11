@@ -469,7 +469,8 @@ def test_api_inventory_and_sync_apply_is_the_users_alone(world, monkeypatch, cli
     assert r["dry_run"] and r["applied"] == [] and all(not f.writes for f in world)
     r = client.post("/api/inventory/sync", json={"apply": True}).get_json()
     assert not r["dry_run"] and world[0].writes
-    assert client.get("/inventory").status_code == 200
+    page = client.get("/inventory")
+    assert page.status_code == 200 and b"join('\\n')" in page.data   # a raw newline there breaks the script
 
 
 def test_link_fork_parents_adds_the_parent_as_upstream(world, repos, monkeypatch):
