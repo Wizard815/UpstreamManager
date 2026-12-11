@@ -469,8 +469,13 @@ def test_api_inventory_and_sync_apply_is_the_users_alone(world, monkeypatch, cli
     assert r["dry_run"] and r["applied"] == [] and all(not f.writes for f in world)
     r = client.post("/api/inventory/sync", json={"apply": True}).get_json()
     assert not r["dry_run"] and world[0].writes
-    page = client.get("/inventory")
-    assert page.status_code == 200 and b"join('\\n')" in page.data   # a raw newline there breaks the script
+    page = client.get("/inventory")      # the built React app, with its assets pointed at static/repos-app
+    assert page.status_code == 200 and b'<div id="root">' in page.data
+    assert b'<base href="/static/repos-app/" />' in page.data
+    asset = re.search(rb'src="\./(assets/[^"]+\.js)"', page.data).group(1).decode()
+    assert client.get(f"/static/repos-app/{asset}").status_code == 200
+    proxied = client.get("/inventory", headers={"X-Upstream-Base": "/upstream"}).data
+    assert b'content="/upstream"' in proxied and b'<base href="/upstream/static/repos-app/" />' in proxied
 
 
 def test_link_fork_parents_adds_the_parent_as_upstream(world, repos, monkeypatch):

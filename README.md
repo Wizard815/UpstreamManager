@@ -625,6 +625,25 @@ Forges: GitHub uses the saved token, else the GitHub CLI's login (`gh auth token
 `--apply` on Forgejo needs `write:repository`). More instances:
 `UPSTREAM_EXTRA_FORGES="codeberg=https://codeberg.org"` with `UPSTREAM_FORGE_TOKEN_CODEBERG`.
 
+### The Forks & mirrors page
+
+`/inventory` (linked as **Forks & mirrors** in the top bar) is a React + TypeScript app over
+`/api/inventory`. It has status tiles that filter the list, search, a forge filter, a detail panel for each repo
+(copies, upstream, every branch compared, mirrors, the plan), and a sync you review before it runs, for the
+repos you pick. Its source is in `web/`. The built files are committed under
+`src/upstream_upkeep/static/repos-app`, so installing the app or building the Docker image needs no Node. After
+changing `web/`:
+
+```
+cd web
+npm ci
+npm test          # component tests (vitest)
+npm run build     # typecheck, then build into src/upstream_upkeep/static/repos-app
+```
+
+`npm run dev` serves it with hot reload and sends `/api` to the app on port 5077 (the sandbox below), or to
+`UPSTREAM_DEV_API`.
+
 ### Try it in a sandbox first
 
 `uv run python scripts/forge_sandbox.py demo` starts two small Forgejo-compatible servers on

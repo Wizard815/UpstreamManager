@@ -616,43 +616,22 @@ def api_inventory_sync():
 
 @flask_app.route("/inventory")
 def page_inventory():
-    """A plain table of /api/inventory: every repo, where it lives, its upstream, what it needs."""
-    return render_template_string(INVENTORY_PAGE)
-
-
-INVENTORY_PAGE = """<!doctype html><meta charset=utf-8><title>All repos - Upstream Manager</title>
-<style>body{font:14px system-ui,sans-serif;margin:20px;color:#222}table{border-collapse:collapse;width:100%}
-td,th{border-bottom:1px solid #ddd;padding:5px 8px;text-align:left;vertical-align:top}th{background:#f4f4f4;position:sticky;top:0}
-.ok{color:#2a7}.behind{color:#c80}.diverged,.errors{color:#c33}.differs,.attention{color:#a5a}small{color:#777}
-button{margin-right:6px}pre{white-space:pre-wrap;background:#f7f7f7;padding:8px}</style>
-<h2>All repos</h2>
-<p><button onclick="load(1)">Refresh</button><button onclick="plan()">Plan sync (dry run)</button>
-<button onclick="applySync()">Apply safe actions</button>
-<select id=needs onchange="draw()"><option value="">all</option><option>ok</option><option>behind</option>
-<option>diverged</option><option>differs</option><option>attention</option><option>errors</option></select>
-<span id=msg></span></p>
-<table><thead><tr><th>Repo</th><th>Where</th><th>Upstream</th><th>Branches</th><th>Needs</th><th>Planned</th></tr></thead>
-<tbody id=rows></tbody></table><pre id=out></pre>
-<script>
-let data=null;const esc=s=>String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
-async function load(refresh){document.getElementById('msg').textContent=' loading (a first look at every repo can take a minute)...';
- const r=await fetch('/api/inventory'+(refresh?'?refresh=1':''));data=await r.json();
- document.getElementById('msg').textContent=' '+data.statuses.length+' repos'+(data.errors.length?' - '+data.errors.join('; '):'');draw()}
-function draw(){const f=document.getElementById('needs').value;
- document.getElementById('rows').innerHTML=data.statuses.filter(s=>!f||s.needs==f).map(s=>`<tr><td><b>${esc(s.name)}</b><br><small>${s.copies.map(c=>esc(c.ref)).join('<br>')}${s.local.map(l=>'<br>'+esc(l.path)).join('')}</small></td>
- <td>${esc(s.relation)}</td><td>${s.upstream?esc(s.upstream.ref||s.upstream.url)+' <small>('+esc(s.upstream.source)+')</small>':'-'}</td>
- <td>${esc(s.summary)}${s.pairs.filter(p=>p.state!='up-to-date').map(p=>'<br><small>'+esc(p.fork_branch+' <- '+p.upstream_branch+': '+p.state+(p.ahead||p.behind?' (+'+p.ahead+'/-'+p.behind+')':'')+(p.detail?' '+p.detail:''))+'</small>').join('')}
- ${s.mirror_notes.map(n=>'<br><small>'+esc(n)+'</small>').join('')}${s.errors.map(n=>'<br><small class=errors>'+esc(n)+'</small>').join('')}</td>
- <td class="${s.needs}">${s.needs}</td><td>${s.actions.map(a=>esc(a.detail)).join('<br>')||'-'}</td></tr>`).join('')}
-async function plan(){await run(false)}
-async function applySync(){if(confirm('Fast-forward forks that are only behind, and run stale mirrors? Nothing is merged, deleted or force-pushed.'))await run(true)}
-async function run(apply){document.getElementById('msg').textContent=' working...';
- const r=await fetch('/api/inventory/sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({apply})});
- const d=await r.json();if(!d.ok){document.getElementById('msg').textContent=' '+d.error;return}data=d;draw();
- document.getElementById('msg').textContent=apply?' applied':' plan ready (nothing changed)';
- document.getElementById('out').textContent=apply?d.applied.map(a=>(a.result.ok?'ok  ':'NO  ')+a.repo+': '+a.detail+' -> '+a.result.detail).join('\\n'):''}
-load(0)
-</script>"""
+    """Forks & mirrors: the React app in static/repos-app (source in web/, built with `npm run build`)
+    over /api/inventory. Its assets are relative, so <base> points them at this app's static folder,
+    behind a proxy prefix too."""
+    from html import escape
+    from pathlib import Path
+    index = Path(__file__).parent / "static" / "repos-app" / "index.html"
+    if not index.is_file():
+        return ("The repos page isn't built: run `npm ci && npm run build` in web/.", 503,
+                {"Content-Type": "text/plain; charset=utf-8"})
+    base = escape(request.headers.get("X-Upstream-Base", "").rstrip("/"), quote=True)
+    page = index.read_text(encoding="utf-8")
+    page = page.replace('<meta name="upstream-base" content="" />',
+                        f'<meta name="upstream-base" content="{base}" />\n    <base href="{base}/static/repos-app/" />', 1)
+    resp = flask_app.response_class(page, mimetype="text/html")
+    resp.headers["Cache-Control"] = "no-cache"     # the hashed assets can be cached; the page must not be
+    return resp
 
 
 @flask_app.route("/api/repo/<repo_id>/home", methods=["POST"])
@@ -3820,6 +3799,7 @@ pre.term{margin:0;font:12px/1.35 var(--mono);white-space:pre-wrap;color:#cfd6e4}
   </a>
   <nav class="main" aria-label="Main">
     <a href="{{ base_url }}/repos" data-view="repos">Repos</a>
+    <a href="{{ base_url }}/inventory" data-view="inventory">Forks &amp; mirrors</a>
     <a href="{{ base_url }}/work" data-view="work">Work <span class="count" id="work-count"></span></a>
     <a href="{{ base_url }}/chats" data-view="chats">Chats</a>
     <a href="{{ base_url }}/references" data-view="references">References</a>
