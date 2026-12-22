@@ -7,6 +7,8 @@ is about: commits, requests, files, components. It then goes one of these ways:
           (a branch), submitted as an approval request like any other change;
 - hermes: handed to a Hermes agent session for longer, bigger problems (see hermes.py);
 - wiki:   parked in the LLM wiki's short-term tier, for later (see wiki.park);
+- studio_board: a To do card on a Hermes Studio project's board, plus a note in the LLM wiki when it is
+          set up: where ideas go, so that Studio picks them up (see studio.add_card);
 - orb:    parked as a task in Pondering Orb (see orb.py).
 
 Tasks are kept in state.json next to requests. Nothing here changes the repo by itself."""
@@ -19,7 +21,7 @@ from . import config, store, workspaces
 KINDS = ("fix", "bug", "feature", "merge", "chore", "idea")
 PRIORITIES = ("urgent", "high", "normal", "low")
 STATUSES = ("open", "working", "parked", "done", "dropped")
-WHERE = ("here", "hermes", "herdr", "studio", "wiki", "orb")
+WHERE = ("here", "hermes", "herdr", "studio", "studio_board", "wiki", "orb")
 ABOUT_TYPES = ("commit", "request", "file", "component", "pr", "push", "conflict", "issue")
 MAX_ABOUT = 12
 
@@ -257,6 +259,8 @@ def suggest(task: dict, available: dict | None = None) -> dict:
     files = body.count("\n- ")
     big = files >= 8 or len(body) > 2500 or kind == "merge" and files >= 3
     agent = next((w for w in ("herdr", "studio", "hermes") if available.get(w)), None)
+    if available.get("studio") and (kind == "idea" or task["repo_id"] == store.GENERAL):
+        return {"to": "studio_board", "why": "keep it on a Studio project's board" + (", with a note in the wiki" if available.get("wiki") else "")}
     if task["repo_id"] == store.GENERAL and kind != "idea":
         return {"to": "orb" if available.get("orb") else "wiki", "why": "it isn't about a repo yet: keep it as a to-do"}
     if kind == "idea":
@@ -271,6 +275,68 @@ def suggest(task: dict, available: dict | None = None) -> dict:
     return {"to": "here", "why": "work on it here, on its own branch"}
 
 
+def _to_board(task: dict, repo: dict | None, project: str) -> dict:
+    """A card on a Studio project's board and a note in the wiki. The card is what counts: the wiki being
+    down is only noted. Sending again writes a missing wiki note, or a new card if the old one is gone."""
+    from . import studio, wiki
+    items = studio.projects()
+    if not items:
+        raise TaskError("Hermes Studio has no projects yet: make one there first")
+    prev = task.get("where") or {}
+    prev = prev if prev.get("type") == "studio_board" else {}
+    pid = project or prev.get("project") or studio.project_for(repo, items)
+    proj = next((p for p in items if p["id"] == pid), None)
+    if not proj:
+        raise TaskError(("no such Studio project" if project else "pick the Studio project it belongs to") + ": " +
+                        ", ".join(f"{p['name']} ({p['id']})" for p in items[:20]))
+    w = wiki.settings()
+    has_wiki = wiki.enabled() or w["enabled"]
+    text = brief(task, repo)
+    kept = prev.get("project") == pid and prev.get("card") in proj["cards"]
+    if kept and (prev.get("note") or not has_wiki):
+        raise TaskError(f"it is already on {proj['name']}'s board in Studio")
+    if kept:
+        where = dict(prev)
+    else:
+        foot = f"\n\n(From Upstream Manager, task {task['id']}: #/hermes/upstream?path=/work?task={task['id']})"
+        card = studio.add_card(pid, task["title"], wiki.redact(text)[:studio.CARD_NOTES_MAX - len(foot)] + foot)
+        where = {"type": "studio_board", "project": pid, "name": proj["name"], "card": card,
+                 "url": studio.link(proj["chat"]) if proj["chat"] else None, "note": prev.get("note")}
+        # saved before the wiki is asked, so a slow or failing wiki can't lead to a second card
+        update(task["id"], status="parked", where=where, note=f"on {proj['name']}'s board in Hermes Studio")
+    out = {"where": where}
+    if has_wiki and not where.get("note"):
+        try:
+            res = wiki.park(task["title"], text + f"\n\n(On the board of the Hermes Studio project {proj['name']}. From Upstream Manager, task {task['id']}.)")
+            where = {**where, "note": res["note"]}
+            update(task["id"], where=where, note=f"noted in the LLM wiki: {res['note']}")
+            out["where"] = where
+        except Exception as e:
+            out["warning"] = f"the card is on the board, but the wiki note failed: {e}"
+            update(task["id"], note=f"the wiki note failed: {e}")
+    return out
+
+
+def link_chat(task_id: str, chat: str | None) -> dict:
+    """Link a Studio chat you already have to a task ({id, title}); an empty chat takes the link away.
+    It is only a link: who works on the task and its status stay as they are."""
+    from . import studio
+    task = get(task_id)
+    if not task:
+        raise KeyError(task_id)
+    if not (chat or "").strip():
+        task.pop("studio_chat", None)
+        return update(task_id, note="Studio chat unlinked")
+    sid = studio.chat_id(chat)
+    if not sid:
+        raise TaskError("that isn't a Studio chat: paste its address (.../#/hermes/session/...) or pick one from the list")
+    title = next((c["title"] for c in studio.chats(2000) if c["id"] == sid), None)
+    if title is None:
+        raise TaskError("Hermes Studio has no such chat")
+    task["studio_chat"] = {"id": sid, "title": title}
+    return update(task_id, note=f"linked to the Studio chat “{title}”")
+
+
 def send_to(task_id: str, to: str, message: str | None = None, opts: dict | None = None) -> dict:
     """Send a task where it will be worked on or kept. Returns what the UI needs to follow it."""
     from . import hermes, orb, wiki  # integrations, loaded when used
@@ -280,7 +346,7 @@ def send_to(task_id: str, to: str, message: str | None = None, opts: dict | None
     if to not in WHERE:
         raise TaskError("to must be one of " + ", ".join(WHERE))
     repo = store.get_repo(task["repo_id"])
-    if repo is None and task["repo_id"] != store.GENERAL and to not in ("wiki", "orb"):
+    if repo is None and task["repo_id"] != store.GENERAL and to not in ("wiki", "orb", "studio_board"):
         raise TaskError("this task's repo was removed from Upstream Manager: add it again, or park the task")
     if to == "here":
         ws = _workspace(task, repo)
@@ -383,6 +449,8 @@ def send_to(task_id: str, to: str, message: str | None = None, opts: dict | None
             from . import board   # on the board it shows as held by that agent; its status reports keep it held
             board.hold(task_id, board_name(where))
         return {"where": where}
+    if to == "studio_board":
+        return _to_board(task, repo, str((opts or {}).get("project") or ""))
     if to == "wiki":
         res = wiki.park(task["title"], brief(task, repo) + f"\n\n(Parked from Upstream Manager, task {task['id']}.)")
         where = {"type": "wiki", **res}
