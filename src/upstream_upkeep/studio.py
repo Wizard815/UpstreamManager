@@ -9,13 +9,15 @@ GET /api/studio/sessions/{id}/workspace-run-changes. Open it: {url}/#/hermes/ses
 from __future__ import annotations
 
 import os
+import re
 import threading
 import time
 import uuid
+from urllib.parse import quote, unquote
 
 import requests
 
-from . import config, credentials, store
+from . import config, credentials, gitops, store
 
 TIMEOUT = 15
 RUN_TIMEOUT_MS = 1_800_000
@@ -255,6 +257,75 @@ def messages(session_id: str) -> list[dict]:
             names = [((c.get("function") or {}).get("name") or c.get("name") or "a tool") for c in (m.get("tool_calls") or []) if isinstance(c, dict)]
             out.append({"role": "tool", "content": "used " + (", ".join(names) or m.get("tool_name") or "a tool")})
     return out
+
+
+# ------------------------------------------------------------------ projects and chats
+# A Studio project has a board (Studio's docs/projects.md#board). An idea from here becomes a To do card
+# there; the project's coordinator sees it and a thread can be started from it. Nothing runs by itself.
+CARD_NOTES_MAX = 4000   # Studio cuts a card's notes here
+
+
+def _slug(url: str) -> str:
+    """host/owner/name of a git URL, whatever its form, to compare two of them."""
+    u = re.sub(r"^[a-z+]+://", "", (url or "").strip().lower())
+    u = re.sub(r"^[^@/]*@", "", u)
+    u = re.sub(r"^([^/:]+):(\d+)/", r"\1/", u).replace(":", "/", 1)
+    return re.sub(r"\.git$", "", u.rstrip("/"))
+
+
+def _plain(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", (name or "").lower())
+
+
+def projects() -> list[dict]:
+    """Studio's projects: [{id, name, repo, folder, chat, cards}] (cards: ids of the tasks on its board)."""
+    res = _req("GET", "/api/studio/projects")
+    return [{"id": str(p["id"]), "name": str(p.get("name") or p["id"]), "repo": str(p.get("repo") or ""), "folder": str(p.get("folder") or ""),
+             "chat": str(p.get("coordinatorSessionId") or ""), "cards": [str(t.get("id")) for t in p.get("tasks") or [] if isinstance(t, dict)]}
+            for p in res.get("projects") or [] if isinstance(p, dict) and p.get("id")]
+
+
+def project_for(repo: dict | None, items: list[dict]) -> str | None:
+    """The project a repo belongs to: same folder, else same git URL, else same name. None when unsure."""
+    if not repo:
+        return None
+    path = os.path.normpath(repo.get("path") or "/")
+    try:
+        urls = {_slug(u) for u in gitops.remotes(repo["path"]).values()} - {""}
+    except Exception:
+        urls = set()
+    names = {_plain(repo.get("name")), _plain(repo.get("id"))} - {""}
+    for match in (lambda p: p["folder"] and os.path.normpath(p["folder"]) == path,
+                  lambda p: _slug(p["repo"]) in urls,
+                  lambda p: _plain(p["name"]) in names):
+        hits = [p["id"] for p in items if match(p)]
+        if hits:
+            return hits[0] if len(hits) == 1 else None
+    return None
+
+
+def add_card(project_id: str, title: str, notes: str) -> str:
+    """Put a To do card on a project's board; returns the card's id."""
+    r = _req("POST", f"/api/studio/projects/{quote(project_id, safe='')}/tasks", json={"title": title[:120], "notes": notes[:CARD_NOTES_MAX]})
+    card = str((r.get("task") or {}).get("id") or "")
+    if not card:
+        raise StudioError("Studio didn't say which card it made")
+    return card
+
+
+def chats(limit: int = 200) -> list[dict]:
+    """Studio's chats, newest first as Studio lists them: [{id, title}]."""
+    res = _req("GET", "/api/studio/sessions", params={"limit": limit})
+    return [{"id": str(s["id"]), "title": str(s.get("title") or s.get("preview") or s["id"])[:200]}
+            for s in res.get("sessions") or [] if isinstance(s, dict) and s.get("id")]
+
+
+def chat_id(text: str) -> str | None:
+    """A chat's id from its Studio address (.../#/hermes/session/<id>) or the bare id."""
+    text = (text or "").strip()
+    m = re.search(r"#/hermes/session/([^/?#\s]+)", text)
+    sid = unquote(m.group(1)) if m else text
+    return sid if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,199}", sid) else None
 
 
 # ------------------------------------------------------------------ sandboxes

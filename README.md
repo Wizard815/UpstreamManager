@@ -351,6 +351,13 @@ What stays with you: answering an agent's questions, committing, approving and d
 
 **Hermes Studio** (`HERMES_STUDIO_URL`, plus a token or `HERMES_STUDIO_USER`/`HERMES_STUDIO_PASSWORD`)
 and the **Hermes API server** (`HERMES_API_URL`, `HERMES_API_KEY`) can also take a task directly.
+**Send idea to Studio** puts a task on the board of a Studio project as a To do card, and writes a
+note in the LLM wiki's inbox when the wiki is set up. The project that matches the repo (same folder,
+git URL or name) comes picked; a task about no repo can go too. Nothing starts until you start the
+card in Studio. If the wiki is down the card still goes; send again to write the missing note. A card
+finished in Studio doesn't mark the task done here. **Link a Studio chat** (a task's More menu) links
+a chat you already have; it doesn't change who works on the task.
+
 **Pondering Orb** (`ORB_URL`, `UPSTREAM_ORB_TOKEN`) and the **LLM wiki** (`LLMWIKI_MCP_URL`,
 `LLMWIKI_API_KEY`) are where a task is parked for later.
 

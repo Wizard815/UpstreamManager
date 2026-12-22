@@ -2500,6 +2500,8 @@ def _task_out(t: dict) -> dict:
     sid = (t.get("where") or {}).get("hermes")
     if sid:
         out["hermes_run"] = hermes.run_state(sid)
+    if t.get("studio_chat"):
+        out["studio_chat"] = {**t["studio_chat"], "url": studio.link(t["studio_chat"]["id"])}
     repo = store.get_repo(t["repo_id"])
     out["repo_name"] = (repo or {}).get("name") or t["repo_id"]
     return out
@@ -2572,6 +2574,8 @@ def _herdr_opts(data: dict) -> dict:
            if isinstance(data.get(k), str) and data[k].strip()}
     if isinstance(data.get("machine"), str):  # "" is this machine; a label is one of herdr's saved machines
         out["machine"] = data["machine"].strip()[:100]
+    if isinstance(data.get("project"), str) and data["project"].strip():  # studio_board: which Studio project
+        out["project"] = data["project"].strip()[:100]
     return out
 
 
@@ -2648,13 +2652,50 @@ def api_task_delete(task_id):
 
 @flask_app.route("/api/tasks/<task_id>/send", methods=["POST"])
 def api_task_send(task_id):
-    """Send it to {to: here|hermes|wiki|orb, message?}."""
+    """Send it to {to: here|hermes|herdr|studio|studio_board|wiki|orb, message?, project? (studio_board)}."""
     if not tasks.get(task_id):
         abort(404)
     data = request.get_json(silent=True) or {}
     out = _send_task(task_id, data.get("to"), data.get("message"), _herdr_opts(data))
     out["task"] = tasks.get(task_id)
     return jsonify(_task_json(out)), (200 if out["ok"] else 400)
+
+
+@flask_app.route("/api/tasks/<task_id>/studio-chat", methods=["POST"])
+def api_task_studio_chat(task_id):
+    """Link a Studio chat to the task: {chat: its address or id}; empty takes the link away."""
+    if (denied := _user_only("Linking a Studio chat")):
+        return denied
+    chat = (request.get_json(silent=True) or {}).get("chat")
+    try:
+        t = tasks.link_chat(task_id, chat if isinstance(chat, str) else None)
+    except KeyError:
+        abort(404)
+    except (tasks.TaskError, studio.StudioError) as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+    return jsonify({"ok": True, "task": _task_out(t)})
+
+
+@flask_app.route("/api/studio/projects")
+def api_studio_projects():
+    """Studio's projects, and which one ?repo= belongs to (null when unsure)."""
+    try:
+        items = studio.projects()
+    except studio.StudioError as e:
+        return jsonify({"ok": False, "error": str(e), "items": []}), 400
+    return jsonify({"ok": True, "items": [{k: p[k] for k in ("id", "name")} for p in items],
+                    "suggested": studio.project_for(store.get_repo(request.args.get("repo") or ""), items)})
+
+
+@flask_app.route("/api/studio/chats")
+def api_studio_chats():
+    """Studio's chats to link a task to. Yours only: titles can say what other chats are about."""
+    if (denied := _user_only("Listing Studio chats")):
+        return denied
+    try:
+        return jsonify({"ok": True, "items": studio.chats()})
+    except studio.StudioError as e:
+        return jsonify({"ok": False, "error": str(e), "items": []}), 400
 
 
 @flask_app.route("/api/tasks/<task_id>/hermes")

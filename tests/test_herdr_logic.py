@@ -423,4 +423,4 @@ def test_the_mcp_tools_for_handing_work_on_exist_and_describe_themselves():
     for name in ("herdr_agents", "send_task", "task_progress", "create_task", "list_tasks", "update_task"):
         assert name in tools, name
     props = tools["send_task"].input_schema["properties"]
-    assert set(props) == {"task", "to", "agent_kind", "agent", "machine", "message"} and all(p.get("description") for p in props.values())
+    assert set(props) == {"task", "to", "agent_kind", "agent", "machine", "project", "message"} and all(p.get("description") for p in props.values())

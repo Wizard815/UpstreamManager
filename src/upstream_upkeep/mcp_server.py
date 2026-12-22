@@ -822,19 +822,21 @@ def herdr_agents() -> list[dict]:
 @server.tool(annotations=WRITE)
 def send_task(
     task: TaskId,
-    to: Annotated[Literal["herdr", "studio", "hermes", "wiki", "orb"], Field(
+    to: Annotated[Literal["herdr", "studio", "studio_board", "hermes", "wiki", "orb"], Field(
         description="herdr: a coding agent in herdr; studio: a Hermes Studio run; hermes: the Hermes gateway; "
+                    "studio_board: a card on a Studio project's board plus a wiki note, for ideas; "
                     "wiki / orb: park it in the LLM wiki or Pondering Orb for later.")],
     agent_kind: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,31}$|^$", description="For herdr: start a new agent of this kind (claude, codex, hermes...); empty for the default.")] = "",
     agent: Annotated[str, Field(pattern=r"^([a-z][a-z0-9_-]{0,31}|w\d+:p\d+)$|^$", description="For herdr: give it to this running agent instead (a name from herdr_agents).")] = "",
     machine: Annotated[str, Field(max_length=100, description="For herdr: one of its saved machines; empty for the usual one.")] = "",
+    project: Annotated[str, Field(max_length=100, description="For studio_board: the Studio project's id; empty to match the task's repo. The error lists them.")] = "",
     message: Annotated[str, Field(max_length=20000, description="A follow-up for a task that is already with an agent; empty sends the task itself.")] = "",
 ) -> dict:
     """Hand a task to an agent (it works on the task's own branch; the user reviews and approves the result),
     or park it. Create the task first with create_task. Sending to agents can be switched off by the user,
     and only a few agent-sent tasks may run at once; an agent that asks something is answered by the user."""
     body = {"to": to, **({"agent_kind": agent_kind} if agent_kind else {}), **({"agent": agent} if agent else {}),
-            **({"machine": machine} if machine else {}), **({"message": message} if message else {})}
+            **({"machine": machine} if machine else {}), **({"project": project} if project else {}), **({"message": message} if message else {})}
     out = _call("POST", f"/api/tasks/{quote(task, safe='')}/send", body)
     return {"where": out.get("where"), "status": (out.get("task") or {}).get("status")}
 

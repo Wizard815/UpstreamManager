@@ -2431,7 +2431,7 @@ async function renderSettings() {
 // here (a chat plus its own branch), handed to Hermes for bigger jobs, or parked for later in the
 // LLM wiki or Pondering Orb. See tasks.py.
 const KIND_LABEL = { fix: "Fix", bug: "Bug", feature: "Change", chore: "Chore", merge: "Merge", idea: "Idea" }
-const WHERE_LABEL = { here: "Worked on here", hermes: "With Hermes", herdr: "With a herdr agent", studio: "With Hermes Studio", wiki: "Parked in the wiki", orb: "Parked in Pondering Orb" }
+const WHERE_LABEL = { here: "Worked on here", hermes: "With Hermes", herdr: "With a herdr agent", studio: "With Hermes Studio", studio_board: "On a Studio board", wiki: "Parked in the wiki", orb: "Parked in Pondering Orb" }
 const STATUS_CLS = { open: "warn", working: "info", parked: "", done: "ok", dropped: "" }
 let integrations = null
 async function loadIntegrations(force = false) {
@@ -2446,6 +2446,7 @@ const DEST = {
   here: { label: "Work on it here", busy: "Making its branch…", why: "A chat about it, on its own branch" },
   herdr: { label: "Send to herdr", busy: "Starting the agent…", why: "Start a coding agent in herdr on the task's branch" },
   studio: { label: "Send to Hermes Studio", busy: "Starting Studio…", why: "A Studio run on the task's branch; follow it in Studio" },
+  studio_board: { label: "Send idea to Studio", busy: "Adding the card…", why: "A To do card on a Studio project's board, and a note in the wiki" },
   hermes: { label: "Hand to Hermes", busy: "Starting Hermes…", why: "A Hermes session on the task's branch" },
   wiki: { label: "Park in LLM wiki", busy: "Parking…", why: "A note in the wiki's inbox for later" },
   orb: { label: "Park in Pondering Orb", busy: "Parking…", why: "A to-do in Orb" },
@@ -2514,6 +2515,53 @@ async function issuesDialog(repoId) {
   draw()
 }
 
+// Which Studio project's board gets the task's card (the repo's own project comes picked).
+async function studioBoardDialog(t, done) {
+  const r = await api(apiUrl(`/api/studio/projects?repo=${encodeURIComponent(t.repo_id)}`)).catch(e => ({ ok: false, error: e.message, items: [] }))
+  if (!r.ok) return toast(r.error, "error")
+  if (!r.items.length) return toast("Hermes Studio has no projects yet. Make one there first.", "error")
+  const sel = el("select", { "aria-label": "Studio project", style: "width:100%" }, el("option", { value: "" }, "Pick a project…"), ...r.items.map(p => el("option", { value: p.id }, p.name)))
+  sel.value = t.where?.type === "studio_board" ? t.where.project : r.suggested || ""
+  if (sel.selectedIndex < 0) sel.value = ""
+  const go = el("button", { class: "btn" }, "Send")
+  let close
+  go.onclick = () => busy(go, DEST.studio_board.busy, async () => {
+    if (!sel.value) { sel.focus(); return toast("Pick a project", "error") }
+    const res = await api(apiUrl(`/api/tasks/${t.id}/send`), { method: "POST", body: JSON.stringify({ to: "studio_board", project: sel.value }) }).catch(e => ({ ok: false, error: e.message }))
+    if (!res.ok) return toast(res.error, "error")
+    close(); refreshWorkCount()
+    toast(res.warning || `On ${res.where.name}'s board${res.where.note ? ", with a note in the wiki" : ""}`, res.warning ? "error" : "ok")
+    await done?.()
+  })
+  close = openDialog("Send this idea to Hermes Studio", el("div", { class: "col", style: "gap:10px;min-width:min(440px,80vw)" },
+    el("p", { class: "muted", style: "margin:0" }, "It becomes a To do card on the project's board, and a note in the LLM wiki when that is set up. Nothing starts until you start it in Studio."),
+    el("label", { class: "col", style: "gap:4px" }, "Project", sel), el("div", {}, go)))
+}
+
+// Link a Studio chat you already have: pick a recent one or paste its address.
+async function studioChatDialog(t, redraw) {
+  const r = await api(apiUrl("/api/studio/chats")).catch(e => ({ ok: false, error: e.message, items: [] }))
+  if (!r.ok) return toast(r.error, "error")
+  const input = el("input", { placeholder: "Search your chats, or paste a chat's address", "aria-label": "Studio chat", style: "width:100%" })
+  const list = el("div", { class: "col", style: "gap:2px;max-height:46vh;overflow:auto" })
+  let close
+  const link = (chat, btn) => busy(btn, null, async () => {
+    const res = await api(apiUrl(`/api/tasks/${t.id}/studio-chat`), { method: "POST", body: JSON.stringify({ chat }) }).catch(e => ({ ok: false, error: e.message }))
+    if (!res.ok) return toast(res.error, "error")
+    close(); await redraw()
+  })
+  const draw = () => {
+    const q = input.value.trim().toLowerCase()
+    if (q.includes("#/hermes/session/")) { const b = el("button", { class: "btn small" }, "Link this chat"); b.onclick = () => link(input.value, b); return list.replaceChildren(el("div", {}, b)) }
+    const hits = r.items.filter(c => !q || c.title.toLowerCase().includes(q) || c.id.toLowerCase() === q).slice(0, 50)
+    list.replaceChildren(...hits.map(c => { const b = el("button", { class: "file-row" }, el("span", { class: "nm", title: c.title }, c.title)); b.onclick = () => link(c.id, b); return b }),
+      ...(hits.length ? [] : [el("p", { class: "muted small" }, "No chat with those words among the recent ones. Paste its address instead.")]))
+  }
+  input.oninput = draw; draw()
+  close = openDialog("Link a Studio chat", el("div", { class: "col", style: "gap:10px;min-width:min(520px,84vw)" }, input, list))
+  setTimeout(() => input.focus(), 0)
+}
+
 async function taskDialog(pre = {}) {
   const ints = await loadIntegrations()
   loadIntegrations(true).then(fresh => { Object.assign(ints, fresh); drawDests?.() }).catch(() => {})
@@ -2547,9 +2595,10 @@ async function taskDialog(pre = {}) {
   const send = (btn, to) => busy(btn, DEST[to]?.busy || "Saving…", async () => {
     if (!title.value.trim()) { title.focus(); return toast("Give the task a title", "error") }
     const res = await api(apiUrl("/api/tasks"), { method: "POST", body: JSON.stringify({ repo: repoSel.value, title: title.value, body: body.value, kind: kind.value, about,
-      upstream: pre.upstream, onto: ontoSel.value || undefined, to: to || undefined, ...(to === "herdr" ? herdrPick.value() : {}) }) })
+      upstream: pre.upstream, onto: ontoSel.value || undefined, to: to && to !== "studio_board" ? to : undefined, ...(to === "herdr" ? herdrPick.value() : {}) }) })
     if (!res.ok && !res.task) return toast(res.error, "error")
     close(); refreshWorkCount()
+    if (to === "studio_board") { route(`/work?task=${res.task.id}`); return studioBoardDialog(res.task, () => route(`/work?task=${res.task.id}`)) }   // saved; now which project
     if (!res.ok) { toast(`Saved the task, but: ${res.error}`, "error"); return route(`/work?task=${res.task.id}`) }
     afterSend(res, to)
   })
@@ -2559,7 +2608,7 @@ async function taskDialog(pre = {}) {
   let suggested = null
   drawDests = () => {
     dests.replaceChildren(...Object.entries(DEST).map(([k, d]) => {
-      const st = k === "here" ? { ok: true } : ints[k] || {}
+      const st = k === "here" ? { ok: true } : ints[k === "studio_board" ? "studio" : k] || {}
       const b = el("button", { class: `btn ${k === suggested ? "" : "ghost"} dest${st.ok ? "" : " dim"}`, title: st.ok ? d.why : `${d.label.replace(/^(Send to|Park in|Hand to) /, "")}: ${st.error || "not set up"} (Settings)` }, d.label)
       b.onclick = () => st.ok ? send(b, k) : toast(`${d.label}: ${st.error || "not set up"}. Set it up in Settings.`, "error")
       return b
@@ -2694,8 +2743,9 @@ async function taskDetail(box, t, redraw) {
   const ints = await loadIntegrations()
   const act = (label, fn, cls = "ghost") => { const b = el("button", { class: `btn ${cls} small` }, label); b.onclick = () => busy(b, null, fn); return b }
   const send = (to, message) => async () => {
-    const st = to === "here" ? { ok: true } : ints[to] || {}
+    const st = to === "here" ? { ok: true } : ints[to === "studio_board" ? "studio" : to] || {}
     if (!st.ok) return toast(`${DEST[to].label}: ${st.error || "not set up"}. Set it up in Settings.`, "error")
+    if (to === "studio_board") return studioBoardDialog(t, redraw)
     const res = await api(apiUrl(`/api/tasks/${t.id}/send`), { method: "POST", body: JSON.stringify({ to, message }) }).catch(e => ({ ok: false, error: e.message }))
     if (!res.ok) return toast(res.error, "error")
     refreshWorkCount()
@@ -2704,7 +2754,7 @@ async function taskDetail(box, t, redraw) {
     await redraw()
   }
   const setStatus = (status) => async () => { await api(apiUrl(`/api/tasks/${t.id}`), { method: "POST", body: JSON.stringify({ status }) }); refreshWorkCount(); await redraw() }
-  const where = t.where || {}
+  const where = t.where || {}, chat = t.studio_chat
   const aboutChips = el("div", { class: "row", style: "flex-wrap:wrap;gap:6px" }, ...(t.about || []).map(a => {
     const chip = el("button", { class: "chip", title: `${a.type}: ${a.id}` }, `${aboutIcon[a.type] || ""} ${a.label}`)
     chip.onclick = () => a.type === "commit" ? showCommit(t.repo_id, a.id) : a.type === "request" ? route("/requests") : a.url ? open(a.url, "_blank", "noopener") : null
@@ -2732,24 +2782,28 @@ async function taskDetail(box, t, redraw) {
     close = openDialog(where.type === "herdr" ? "Give this task to another herdr agent" : "Send this task to herdr", el("div", { class: "col", style: "gap:10px;min-width:min(440px,80vw)" },
       el("p", { class: "muted", style: "margin:0" }, "A new agent opens in its own herdr workspace, in the task's branch folder. A running agent is told where that folder is."), hp.row, el("div", {}, go)))
   }
-  const destBtns = ["here", "herdr", "studio", "hermes", "wiki", "orb"].filter(k => !(where.type === k && !["here", "herdr"].includes(k)))
+  const destBtns = ["here", "herdr", "studio", "studio_board", "hermes", "wiki", "orb"].filter(k => !(where.type === k && !["here", "herdr", "studio_board"].includes(k)))
     .map(k => k === "here" && where.type === "here" ? act("Open its chat", async () => route(`/repo/${t.repo_id}?session=${where.session}`), "")
       : k === "herdr" ? act(where.type === "herdr" ? "Another herdr agent…" : DEST.herdr.label, pickHerdr) : act(DEST[k].label, send(k)))
   const actions = el("div", { class: "row", style: "gap:6px;flex-wrap:wrap" }, ...destBtns,
     el("div", { class: "spacer" }),
     t.status === "done" ? act("Reopen", setStatus("open")) : act("Mark done", setStatus("done")),
     t.status !== "dropped" && t.status !== "done" ? act("Drop", setStatus("dropped")) : null,
-    menu("More", [{ label: "Delete task", danger: true, run: async () => { if (!confirm("Delete this task? Anything it started (a branch, an agent session, a parked note) stays.")) return
+    menu("More", [{ label: chat ? "Link another Studio chat…" : "Link a Studio chat…", run: () => ints.studio?.ok ? studioChatDialog(t, redraw) : toast(`Hermes Studio: ${ints.studio?.error || "not set up"}. Set it up in Settings.`, "error") },
+      { label: "Delete task", danger: true, run: async () => { if (!confirm("Delete this task? Anything it started (a branch, an agent session, a parked note) stays.")) return
       await api(apiUrl(`/api/tasks/${t.id}`), { method: "DELETE", body: "{}" }); refreshWorkCount(); history.replaceState({}, "", `${BASE}/work`); renderWork() } }]))
   const whereLine = where.type ? el("div", { class: "small", style: "color:var(--info)" }, WHERE_LABEL[where.type],
     where.type === "herdr" ? ` · agent ${where.agent} (${where.kind})` : "",
     where.workspace ? ` · branch upkeep/${where.workspace}` : "", t.onto ? ` → ${t.onto}` : "", where.type === "wiki" ? ` · ${where.note}` : "",
-    (where.type === "orb" || where.type === "studio") && where.url ? el("a", { href: where.url, target: "_blank", rel: "noopener", style: "margin-left:6px" }, where.type === "studio" ? "open in Studio" : "open in Orb") : null) : null
+    where.type === "studio_board" ? ` · ${where.name}${where.note ? ` · wiki: ${where.note}` : ""}` : "",
+    ["orb", "studio", "studio_board"].includes(where.type) && where.url ? el("a", { href: where.url, target: "_blank", rel: "noopener", style: "margin-left:6px" }, where.type === "orb" ? "open in Orb" : "open in Studio") : null) : null
+  const chatLine = chat ? el("div", { class: "row small", style: "gap:6px;align-items:center" }, "Studio chat: ", el("a", { href: chat.url, target: "_blank", rel: "noopener" }, chat.title),
+    act("Unlink", async () => { await api(apiUrl(`/api/tasks/${t.id}/studio-chat`), { method: "POST", body: "{}" }); await redraw() })) : null
   const bodyBox = el("div", { class: "md task-body", style: "margin-top:4px" }); if (t.body) bodyBox.innerHTML = renderMarkdown(t.body); else { bodyBox.textContent = "No details."; bodyBox.classList.add("muted") }
   const log = el("details", {}, el("summary", { class: "muted small" }, `History (${t.log.length})`),
     el("ul", { class: "small muted", style: "margin:4px 0 0 18px;padding:0" }, ...t.log.slice().reverse().map(l => el("li", {}, `${l.at.slice(0, 16).replace("T", " ")} · ${l.text}`))))
   const parts = [el("div", { class: "row", style: "gap:8px;align-items:center;flex-wrap:wrap" }, badge(STATUS_CLS[t.status] || "", t.status), el("span", { class: "muted" }, `${KIND_LABEL[t.kind]} · ${t.repo_name}${t.by === "agent" ? " · written down by an agent" : ""}`)),
-    el("h2", { style: "margin:6px 0" }, t.title), whereLine, aboutChips, bodyBox, suggestion, actions]
+    el("h2", { style: "margin:6px 0" }, t.title), whereLine, chatLine, aboutChips, bodyBox, suggestion, actions]
   const agentBox = ["hermes", "herdr", "studio"].includes(where.type) ? agentPanel(t) : null
   const branchBox = where.workspace ? branchPanel(t, redraw) : null
   box.replaceChildren(el("div", { class: "col", style: "gap:10px;padding:14px" }, ...parts,
