@@ -21,6 +21,10 @@ from .app import flask_app
 
 
 def main(default_port: int = 5000) -> None:
+    import sys
+    if len(sys.argv) > 1 and sys.argv[1] == "repos":  # `upstream-manager repos status|sync|...`: no server
+        from . import repos_cli
+        sys.exit(repos_cli.main(sys.argv[2:]))
     memory.start_background()  # writes the log of each finished day that had activity
     references.start_background()  # keeps reference repos up to date (daily unless set otherwise)
     from . import overseer
