@@ -614,6 +614,20 @@ def api_inventory_sync():
     return jsonify({"ok": True, **res, "statuses": [s.to_dict() for s in res["statuses"]]})
 
 
+@flask_app.route("/api/watch")
+def api_watch():
+    """What the upstream watch saw last."""
+    from . import watch
+    return jsonify({"ok": True, **watch.state()})
+
+
+@flask_app.route("/api/watch/run", methods=["POST"])
+def api_watch_run():
+    """Look now (read-only on the repos; sends the "upstream" notification when something is new)."""
+    from . import watch
+    return jsonify(watch.run())
+
+
 @flask_app.route("/inventory")
 def page_inventory():
     """Forks & mirrors: the React app in static/repos-app (source in web/, built with `npm run build`)
