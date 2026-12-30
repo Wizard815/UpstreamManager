@@ -123,15 +123,19 @@ def _run() -> dict:
     bad = sorted(set(errors))
     new_errors = [e for e in bad if e not in (prev.get("errors") or [])]
     if new or new_errors:
-        lines = []
+        # Every fork first, one short line each, so a long list is not cut off. The details follow and are
+        # what gets trimmed (notifications keep 2000 characters).
+        lines = [f"{row['repo']}: {row['behind']} behind, " + (f"{row['ahead']} yours (needs a merge)" if row["ahead"]
+                 else "clean") for row, _, _ in new]
+        details = []
         for i, (row, st, p) in enumerate(new):
-            line = f"{row['repo']}: {row['behind']} behind {row['upstream']}" + (
-                f", {row['ahead']} of your own (needs a merge)" if row["ahead"] else " (clean fast-forward)")
             titles = subjects(forges, st, p)
             what = summarize(row["repo"], titles) if i < MAX_SUMMARIES else ""
             what = what or "; ".join(titles[:3])
-            lines.append(line + (f"\n  {what}" if what else ""))
+            if what:
+                details.append(f"{row['repo']} ({row['upstream']}): {what}")
         lines += [f"Could not check: {e}"[:200] for e in new_errors[:5]]
+        lines += [""] + details if details else []
         title = (f"Upstream: {len(new)} fork{'s have' if len(new) != 1 else ' has'} new commits" if new
                  else "Upstream watch: some repos could not be checked")
         entry = notify.notify("upstream", title, "\n".join(lines), level="high" if new_errors else "info",

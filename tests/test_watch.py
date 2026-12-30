@@ -32,7 +32,7 @@ def world(monkeypatch):
 
 def test_tells_once_per_upstream_head(world):
     assert watch.run()["notified"]
-    assert "3 behind them/studio" in world.sent[0]["message"]
+    assert "studio: 3 behind, clean" in world.sent[0]["message"]
     assert "fix a security hole" in world.sent[0]["message"]
     assert not watch.run()["notified"]
     assert len(world.sent) == 1
@@ -69,3 +69,15 @@ def test_webhook_carries_the_token(monkeypatch):
 def test_api_runs_it(world, client):
     assert client.post("/api/watch/run", json={}).get_json()["ok"]
     assert client.get("/api/watch").get_json()["behind"][0]["repo"] == "studio"
+
+
+def test_a_long_list_keeps_every_fork(world):
+    many = []
+    for i in range(20):
+        st = status(sha=f"s{i}", behind=1000, ahead=5)
+        st.record.name = f"a-rather-long-fork-name-{i:02d}"
+        st.record.fork_copy.ref = RepoRef("github", "me", st.record.name)
+        many.append(st)
+    world.statuses, world.titles = many, ["x" * 120] * 3
+    watch.run()
+    assert all(f"a-rather-long-fork-name-{i:02d}: 1000 behind" in world.sent[0]["message"] for i in range(20))
