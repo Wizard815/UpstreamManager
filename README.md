@@ -140,7 +140,7 @@ priority. Other servers ignore both headers. See Argos's
 
 When Studio is set up, Studio's agent answers every chat here. The chat stays in Upstream Manager
 (its history, attachments, memory and edit cards); each one is also a Studio chat, linked under the
-reply. The agent works in the repo's folder, so Studio must run on a machine that sees the same
+reply, and they sit in an "Upstream" folder in Studio's chat list. The agent works in the repo's folder, so Studio must run on a machine that sees the same
 paths. It uses Studio's model and tools.
 
 - Studio asks before a risky command. A reply then says it is waiting: answer it in Studio.

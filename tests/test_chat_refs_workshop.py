@@ -30,6 +30,7 @@ class Fake:
 
     def __init__(self):
         self.seen, self.reply, self.on_run = [], (200, {"ok": True, "output": "It greets."}), None
+        self.folders = []
         fake = self
 
         class H(BaseHTTPRequestHandler):
@@ -45,10 +46,15 @@ class Fake:
                 self.wfile.write(body)
 
             def do_GET(self):
+                if self.path == "/api/studio/session-categories":
+                    return self._send(200, {"categories": fake.folders})
                 self._send(200, {"run": {"id": "run123", "state": "passed", "exit_code": 0}, "log_tail": "ok", "link": "/runs/run123"})
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path == "/api/studio/session-categories":
+                    fake.folders.append({"id": 7, "name": body["name"]})
+                    return self._send(200, {"category": fake.folders[-1]})
                 fake.seen.append((self.path, self.headers.get("Authorization"), body))
                 if self.path == "/api/runs":
                     return self._send(200, {"run": {"id": "run123", "state": "queued"}, "log_tail": "", "link": "/runs/run123"})
@@ -99,6 +105,7 @@ def test_chat_is_answered_by_studio_in_the_repo_folder_and_asks_before_risky_com
     # "chat" + "ask" is what stops Studio running it with full access
     assert one["source"] == "chat" and one["permission_mode"] == "ask"
     assert one["session_id"] == two["session_id"]
+    assert one["category_id"] == two["category_id"] == 7 and [f["name"] for f in fake.folders] == ["Upstream"]
     assert "Do not change, create or delete any file" in one["instructions"]
     assert one["input"].endswith("what does it do?")
 

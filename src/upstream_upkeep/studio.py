@@ -241,6 +241,21 @@ def run(message: str, workdir: str, instructions: str, session_id: str | None = 
 CHAT_TIMEOUT = 900  # seconds one chat answer may take
 
 
+CHAT_FOLDER = "Upstream"  # the folder in Studio's chat list these chats go in
+
+
+def chat_folder() -> int | None:
+    """The id of Studio's "Upstream" chat folder, made if it isn't there. None when Studio can't
+    say: the chat then goes in the normal list."""
+    try:
+        for c in _req("GET", "/api/studio/session-categories").get("categories") or []:
+            if c.get("name") == CHAT_FOLDER and not c.get("parent_id"):
+                return c.get("id")
+        return (_req("POST", "/api/studio/session-categories", json={"name": CHAT_FOLDER}).get("category") or {}).get("id")
+    except (StudioError, AttributeError):
+        return None
+
+
 def ask(message: str, workdir: str, instructions: str, session_id: str) -> dict:
     """One chat turn answered by Studio; blocks until the agent has answered.
 
@@ -254,6 +269,8 @@ def ask(message: str, workdir: str, instructions: str, session_id: str) -> dict:
             "source": "chat", "permission_mode": "ask", "timeout_ms": CHAT_TIMEOUT * 1000}
     if s["agent"]:
         body["coding_agent_id"] = s["agent"]
+    if (folder := chat_folder()) is not None:  # Studio reads this when it first makes the chat
+        body["category_id"] = folder
     try:
         r = requests.post(s["url"].rstrip("/") + "/api/studio/chat-run/runs", headers=_headers(), json=body,
                           timeout=CHAT_TIMEOUT + 60)
