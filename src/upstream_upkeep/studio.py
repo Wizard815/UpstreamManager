@@ -269,6 +269,11 @@ def ask(message: str, workdir: str, instructions: str, session_id: str) -> dict:
             "source": "chat", "permission_mode": "ask", "timeout_ms": CHAT_TIMEOUT * 1000}
     if s["agent"]:
         body["coding_agent_id"] = s["agent"]
+    # Upstream's own chats can use another model than Studio's default; unset means the default
+    if model := os.environ.get("UPSTREAM_CHAT_MODEL", "").strip():
+        body["model"] = model
+        if provider := os.environ.get("UPSTREAM_CHAT_PROVIDER", "").strip():
+            body["provider"] = provider
     if (folder := chat_folder()) is not None:  # Studio reads this when it first makes the chat
         body["category_id"] = folder
     try:

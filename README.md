@@ -148,6 +148,8 @@ paths. It uses Studio's model and tools.
   reference changed while it answered, the reply says so.
 - There is no fallback: if Studio is down, chats say so. `UPSTREAM_CHAT=model` goes back to one call
   to the app's own model (LLM Settings), and `studio` forces Studio.
+- `UPSTREAM_CHAT_MODEL` (and `UPSTREAM_CHAT_PROVIDER`) give these chats their own model, as Studio
+  names them. Studio's default stays as it is. Unset them to go back.
 - Memory and day logs still use the app's own model.
 
 ## Reference repos under a repo

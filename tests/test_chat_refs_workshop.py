@@ -110,6 +110,16 @@ def test_chat_is_answered_by_studio_in_the_repo_folder_and_asks_before_risky_com
     assert one["input"].endswith("what does it do?")
 
 
+def test_chat_can_use_its_own_model_and_leaves_studios_default_alone(client, repo, fake, monkeypatch):
+    with_studio(monkeypatch, fake)
+    ask(client, repo)
+    assert "model" not in fake.seen[-1][2] and "provider" not in fake.seen[-1][2]
+    monkeypatch.setenv("UPSTREAM_CHAT_MODEL", "fast-model")
+    monkeypatch.setenv("UPSTREAM_CHAT_PROVIDER", "argos")
+    ask(client, repo)
+    assert (fake.seen[-1][2]["model"], fake.seen[-1][2]["provider"]) == ("fast-model", "argos")
+
+
 def test_chat_says_when_the_agent_changed_files(client, repo, fake, monkeypatch):
     with_studio(monkeypatch, fake)
     fake.on_run = lambda body: (open(body["workspace"] + "/a.txt", "a").write("changed\n"))
