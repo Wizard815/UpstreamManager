@@ -136,6 +136,35 @@ priority. Other servers ignore both headers. See Argos's
   need nothing; private ones need the GitHub token in Settings → Accounts
   (no GitHub password or server login is involved).
 
+## Chats run in Hermes Studio
+
+When Studio is set up, Studio's agent answers every chat here. The chat stays in Upstream Manager
+(its history, attachments, memory and edit cards); each one is also a Studio chat, linked under the
+reply. The agent works in the repo's folder, so Studio must run on a machine that sees the same
+paths. It uses Studio's model and tools.
+
+- Studio asks before a risky command. A reply then says it is waiting: answer it in Studio.
+- The agent is told not to change files, but Studio lets it write without asking. If the repo or a
+  reference changed while it answered, the reply says so.
+- There is no fallback: if Studio is down, chats say so. `UPSTREAM_CHAT=model` goes back to one call
+  to the app's own model (LLM Settings), and `studio` forces Studio.
+- Memory and day logs still use the app's own model.
+
+## Reference repos under a repo
+
+A repo's page has **Reference repos**: add a git URL (cloned into the References library) or a path
+already there. The Repos list shows each repo's link with its upstreams and references under it, and
+chats about the repo read them.
+
+## Test in Workshop
+
+Repo page → Publish → **Test somewhere clean** → **Test in Workshop** runs a command in a throwaway
+container. It sends the commits on your checked-out branch (pushed or not, 30 MB packed at most), so
+no chat and no network are needed. Give Upstream Manager its own caller on Workshop, then set its
+address and key in Settings → Accounts (or `UPSTREAM_WORKSHOP_URL` and `UPSTREAM_WORKSHOP_KEY`).
+Network is off unless you tick it for a run; Workshop's network also reaches your home network, and
+agents can't turn it on.
+
 ## Demo stacks (Stack tab)
 
 A repo with a compose file can run as a **demo stack**: a copy that can run

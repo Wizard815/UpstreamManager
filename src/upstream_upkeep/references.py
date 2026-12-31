@@ -297,6 +297,16 @@ def _explain(err: str, branch: str | None = None) -> str:
     return err[-500:] or "the clone failed"
 
 
+def jobs() -> dict[str, dict]:
+    """Clones still running or failed, by library path."""
+    with _LOCK:
+        return {k: dict(v) for k, v in _JOBS.items()}
+
+
+def source_of(rel: str) -> str | None:
+    return _meta().get(rel, {}).get("source")
+
+
 def dismiss_job(rel: str) -> None:
     with _LOCK:
         _JOBS.pop(rel, None)

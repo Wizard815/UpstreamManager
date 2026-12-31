@@ -277,7 +277,8 @@ async function renderRepos() {
         r.integration?.state && r.integration.state !== "none" ? el("a", { href: `${BASE}/integrations`, style: "margin-left:6px;text-decoration:none", title: r.integration.note || "" },
           badge(MARK_CLS[r.integration.state], { integrated: "integrated", partial: "partly integrated", planned: "to integrate" }[r.integration.state])) : null,
         ...(r.groups || []).map(g => el("span", { class: "badge", style: "margin-left:6px", title: `group ${g}` }, `#${g}`)),
-        el("div", { class: "muted small" }, `${r.focus_branch || ""} · ${r.path}`)),
+        el("div", { class: "muted small" }, `${r.focus_branch || ""} · ${r.path}`),
+        linkTree(r)),
       el("td", { class: "muted" }, ups(r).map(u => `${u.name}/${u.branch}`).join(", ") || "-"),
       el("td", {}, status),
       el("td", { class: "muted" }, lc ? [el("code", { style: "color:var(--accent2)" }, lc.sha), ` ${lc.subject} · ${ago(lc.date)}`] : ""))
@@ -285,6 +286,47 @@ async function renderRepos() {
   }
   wrap.append(el("div", { class: "table-box" }, el("table", { class: "list" },
     el("thead", {}, el("tr", {}, el("th", {}, "Repository"), el("th", {}, "Upstreams"), el("th", {}, "Status"), el("th", {}, "Last commit"))), tbody)))
+}
+
+// A repo's link as the root, its upstreams and reference repos under it.
+const shortUrl = (u) => (u || "").replace(/^[a-z+]+:\/\//, "").replace(/^git@([^:]+):/, "$1/").replace(/\.git$/, "")
+const webLink = (u) => /^https?:\/\//.test(u || "") ? el("a", { href: u, target: "_blank", rel: "noopener" }, shortUrl(u)) : el("span", {}, shortUrl(u))
+function linkTree(r) {
+  const kids = [
+    ...(r.upstream_links || []).filter(u => shortUrl(u.url) !== shortUrl(r.link)).map(u => el("li", {}, el("span", { class: "muted" }, "upstream "), webLink(u.url))),
+    ...(r.references || []).map(x => el("li", {}, el("span", { class: "muted" }, "reference "), x.url ? webLink(x.url) : el("span", {}, x.path),
+      x.state === "cloning" ? " (cloning…)" : x.state === "failed" ? " (clone failed)" : x.missing ? " (missing)" : "")),
+  ]
+  if (!r.link && !kids.length) return null
+  return el("div", { class: "small", style: "margin-top:4px" }, r.link ? el("div", {}, webLink(r.link)) : null,
+    kids.length ? el("ul", { style: "margin:2px 0 0;padding-left:18px" }, ...kids) : null)
+}
+
+// The repo page's reference repos: what chats about this repo also read.
+async function renderReferenceList(wrap, repoId) {
+  const r = await api(apiUrl(`/api/repo/${repoId}/references`))
+  const urlIn = el("input", { placeholder: "git URL to add as a reference", "aria-label": "Reference git URL", style: "flex:2 1 260px" })
+  const libIn = el("input", { placeholder: "or a path already in References", "aria-label": "Reference library path", style: "flex:1 1 180px" })
+  const add = el("button", { class: "btn ghost small" }, "Add reference")
+  add.onclick = () => busy(add, "Adding…", async () => {
+    const url = urlIn.value.trim(), path = libIn.value.trim()
+    if (!url && !path) return toast("Enter a git URL or a References path", "info")
+    const res = await api(apiUrl(`/api/repo/${repoId}/references`), { method: "POST", body: JSON.stringify({ url, path }) })
+    if (!res.ok) return toast(res.error, "error")
+    await renderReferenceList(wrap, repoId)
+  })
+  const rows = r.items.map(x => el("div", { class: "row", style: "gap:8px" },
+    x.url ? webLink(x.url) : el("span", {}, x.path), el("span", { class: "muted small" }, x.path),
+    x.state === "cloning" ? badge("", "cloning…") : x.state === "failed" ? badge("bad", "clone failed", x.error || "") : x.missing ? badge("warn", "missing") : null,
+    el("button", { class: "btn link small", "aria-label": `Remove ${x.path} from this repo`, onclick: async () => {
+      await api(apiUrl(`/api/repo/${repoId}/references/remove`), { method: "POST", body: JSON.stringify({ path: x.path }) })
+      await renderReferenceList(wrap, repoId) } }, "remove")))
+  wrap.replaceChildren(el("details", { class: "panel", style: "padding:8px 12px" }, el("summary", {}, `Reference repos (${r.items.length})`),
+    el("p", { class: "muted small" }, "Chats about this repo can read these. They are kept in the References library; removing one here keeps the copy."),
+    ...rows, el("div", { class: "row", style: "gap:8px;margin-top:8px" }, urlIn, libIn, add)))
+  if (wrap.dataset.open) wrap.firstChild.open = true
+  wrap.firstChild.ontoggle = () => { wrap.dataset.open = wrap.firstChild.open ? "1" : "" }
+  if (r.items.some(x => x.state === "cloning")) setTimeout(() => wrap.isConnected && renderReferenceList(wrap, repoId), 4000)
 }
 
 function upstreamBadges(u) {
@@ -449,7 +491,9 @@ async function renderRepoPage(repoId) {
 
   const upWrap = el("div", { class: "panel ups" }, loading("Comparing upstreams…"))
   const compWrap = el("div")
-  content.append(upWrap, compWrap)
+  const refWrap = el("div")
+  content.append(upWrap, refWrap, compWrap)
+  renderReferenceList(refWrap, repoId).catch(e => refWrap.replaceChildren(el("p", { class: "muted" }, `Could not read references: ${e.message}`)))
   refreshUpstreams(upWrap, repoId, tree).catch(e => upWrap.replaceChildren(el("p", { class: "muted", style: "padding:10px" }, `Could not compare upstreams: ${e.message}`)))
   renderComponents(compWrap, repoId).catch(e => compWrap.replaceChildren(el("p", { class: "muted" }, `Could not read components: ${e.message}`)))
 
@@ -808,6 +852,8 @@ async function renderComponents(wrap, repoId) {
 // (its tags, sent to the model with every message); the tray holds commits/files
 // attached to the next messages only.
 const GENERAL = "_general"
+const studioLinkEl = (url) => el("div", { class: "small", style: "margin-top:4px" }, el("a", { href: url, target: "_blank", rel: "noopener" }, "open in Studio ↗"))
+
 function chatPanel(repoId, opts = {}) {
   const root = el("div", { class: "col", style: "gap:0;flex:1;min-height:0;height:100%" })
   let sessionId = opts.sessionId || null
@@ -877,6 +923,7 @@ function chatPanel(repoId, opts = {}) {
       else setReply(d, m.content)
       if (m.role === "agent") d.prepend(el("div", { class: "small", style: "color:var(--info);font-weight:600;margin-bottom:4px" }, "Coding agent"))
       if (m.edits?.length && repoId !== GENERAL) d.append(editCard(repoId, sessionId, index, m))
+      if (m.studio) d.append(studioLinkEl(m.studio))
       if (m.attachments?.length) d.append(el("div", { class: "small", style: "margin-top:4px;opacity:.8" }, "📎 " + m.attachments.map(a => a.label).join(", ")))
       box.append(d)
       return d
@@ -915,7 +962,7 @@ function chatPanel(repoId, opts = {}) {
       box.append(replyBox); box.scrollTop = box.scrollHeight
       try {
         const res = await api(apiUrl(`/api/repo/${repoId}/chat`), { method: "POST", body: JSON.stringify({ message: text, session: sessionId, attachments }) })
-        if (res.ok) { setReply(replyBox, res.reply); if (res.edits?.length) replyBox.append(editCard(repoId, sessionId, res.index, { edits: res.edits })) }
+        if (res.ok) { setReply(replyBox, res.reply); if (res.edits?.length) replyBox.append(editCard(repoId, sessionId, res.index, { edits: res.edits })); if (res.studio) replyBox.append(studioLinkEl(res.studio)) }
         else { replyBox.textContent = `Error: ${res.error}`; replyBox.classList.add("err") }
       } catch (e) { replyBox.textContent = `Error: ${e.message}`; replyBox.classList.add("err") }
       sendBtn.disabled = false; sendBtn.textContent = "Send"; box.scrollTop = box.scrollHeight
@@ -1146,7 +1193,7 @@ async function renderPublish(wrap, repoId) {
 // throwaway Studio sandbox (any distro, or offline). Both use what is pushed, not local changes.
 function cleanTestCard(repoId, info) {
   const card = el("div", { class: "upstream" }, el("strong", {}, "Test somewhere clean"),
-    el("div", { class: "muted" }, `Runs a command on what is pushed (branch ${info.branch}), away from this machine. Push first.`))
+    el("div", { class: "muted" }, `Runs a command away from this machine. Workshop takes the commits on your checked-out branch, pushed or not; runners and sandboxes take what is pushed (branch ${info.branch}).`))
   const cmdIn = el("input", { placeholder: "command, e.g. make test", "aria-label": "Command to run", style: "width:320px" })
   const out = el("pre", { class: "muted", style: "white-space:pre-wrap;max-height:320px;overflow:auto;display:none", "aria-live": "polite" })
   const show = (text) => { out.style.display = ""; out.textContent = text }
@@ -1189,8 +1236,29 @@ function cleanTestCard(repoId, info) {
     show(`${r.image}: exit ${r.exit_code}${r.timed_out ? " (timed out)" : ""}${r.kept ? ` · kept as sandbox ${r.sandbox}` : ""}\n\n${r.output}`)
     toast(r.ok ? `Passed on ${distroSel.value}` : `Exit ${r.exit_code} on ${distroSel.value}`, r.ok ? "ok" : "error")
   })
+  const wsImage = el("input", { placeholder: "image, e.g. python:3.12", "aria-label": "Workshop image", style: "width:180px" })
+  const wsPkgs = el("input", { placeholder: "packages (need network)", "aria-label": "Packages to install", style: "width:180px" })
+  const wsNet = el("input", { type: "checkbox", "aria-label": "Network for this run" })
+  const wsBtn = el("button", { class: "btn" }, "Test in Workshop")
+  wsBtn.onclick = () => busy(wsBtn, "Running…", async () => {
+    if (!cmdIn.value.trim()) return toast("Type the command to run", "info")
+    let r = await api(apiUrl(`/api/repo/${repoId}/workshop`), { method: "POST",
+      body: JSON.stringify({ command: cmdIn.value.trim(), image: wsImage.value.trim(), packages: wsPkgs.value.trim(), network: wsNet.checked }) })
+    if (!r.ok) return toast(r.error, "error")
+    const started = Date.now()
+    while (!r.done && Date.now() - started < 30 * 60_000) {
+      show(`Run ${r.run}: ${r.status} · ${r.url || ""}\n\n${r.output || ""}`)
+      await new Promise(res => setTimeout(res, 3000))
+      r = await api(apiUrl(`/api/workshop/runs/${r.run}`))
+      if (!r.ok) return toast(r.error, "error")
+    }
+    show(`Run ${r.run}: ${r.status}${r.exit_code == null ? "" : ` (exit ${r.exit_code})`} · ${r.url || ""}\n${r.error_text || ""}\n${r.output || ""}`)
+    toast(r.status === "passed" ? "Passed in Workshop" : `Workshop run: ${r.status}`, r.status === "passed" ? "ok" : "error")
+  })
   card.append(el("div", { style: "margin-top:6px" }, cmdIn),
-    info.forge.configured ? el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px" }, runnerIn, runnerList, imageIn, runBtn, setupBtn) : null,
+    el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px" }, wsImage, wsPkgs,
+      el("label", { class: "muted", title: "Workshop's network also reaches your home network" }, wsNet, " network"), wsBtn),
+    info.forge.configured ? el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px" }, runnerIn, runnerList, imageIn, runBtn, setupBtn) : "",
     el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px" }, distroSel,
       el("label", { class: "muted" }, offline, " no network"), el("label", { class: "muted" }, keep, " keep it"), boxBtn),
     out)
@@ -2371,6 +2439,8 @@ async function renderSettings() {
       accRow("forge_jobs_repo", "Forge jobs repo (OWNER/REPO that runner jobs go through; shared with Hermes), or blank for YOUR-LOGIN/hermes-jobs", "text", "wizard/hermes-jobs"),
       accRow("dockerhub_username", "Docker Hub username", "text", "username"),
       accRow("dockerhub_token", "Docker Hub access token (Account settings → Personal access tokens)", "password", "dckr_pat_…"),
+      accRow("workshop_url", "Workshop address, for Test in Workshop", "text", "http://workshop:8175"),
+      accRow("workshop_key", "Workshop key for Upstream Manager (its own caller key)", "password", "the key Workshop made"),
     ]
     const accSave = el("button", { class: "btn" }, "Save accounts")
     accSave.onclick = () => busy(accSave, "Saving…", async () => {
@@ -2389,9 +2459,9 @@ async function renderSettings() {
     }
     const removeBtn = el("button", { class: "btn ghost" }, "Remove all")
     removeBtn.onclick = () => {
-      if (!confirm("Remove the saved GitHub token, forge address and token, and Docker Hub login? (Environment variables are not affected.)")) return
+      if (!confirm("Remove the saved GitHub token, forge address and token, Docker Hub login and Workshop key? (Environment variables are not affected.)")) return
       return busy(removeBtn, "Removing…", async () => {
-        await api(apiUrl('/api/credentials'), { method: "POST", body: JSON.stringify({ github_token: "", forge_url: "", forge_token: "", forge_default_home: "", forge_jobs_repo: "", forge_jobs_token: "", forge_callback_url: "", dockerhub_username: "", dockerhub_token: "" }) })
+        await api(apiUrl('/api/credentials'), { method: "POST", body: JSON.stringify({ github_token: "", forge_url: "", forge_token: "", forge_default_home: "", forge_jobs_repo: "", forge_jobs_token: "", forge_callback_url: "", dockerhub_username: "", dockerhub_token: "", workshop_url: "", workshop_key: "" }) })
         toast("Removed", "ok"); await renderSettings()
       })
     }
