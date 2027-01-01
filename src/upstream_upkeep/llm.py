@@ -21,7 +21,7 @@ import requests
 
 from pathlib import Path
 
-from . import components, edits, gitops, memory, store, upstream_check
+from . import components, edits, gitops, memory, store, studio, studio_chat, upstream_check
 
 # Rough character budget for replayed session turns (~4 chars per token).
 HISTORY_CHARS = 24_000
@@ -417,11 +417,13 @@ def task_repo(repo: dict, session: dict) -> dict:
                                                   "commits": st["commits_beyond_focus"], "uncommitted": st["uncommitted"][:20]}}
 
 
-def build_messages(repo: dict, session: dict, message: str, attachments: list[dict] | None = None) -> list[dict]:
+def build_messages(repo: dict, session: dict, message: str, attachments: list[dict] | None = None,
+                   prompts: tuple[str, str] | None = None) -> list[dict]:
+    repo_prompt, general_prompt = prompts or (SYSTEM_PROMPT, GENERAL_PROMPT)
     if repo["id"] == store.GENERAL:
-        system = GENERAL_PROMPT + "\n\n" + general_facts()
+        system = general_prompt + "\n\n" + general_facts()
     else:
-        system = SYSTEM_PROMPT + "\n\n" + repo_facts(repo)
+        system = repo_prompt + "\n\n" + repo_facts(repo)
     if repo.get("task"):
         tk = repo["task"]
         system += (f"\n\nThis chat works on the task \"{tk['title']}\" on its own branch {tk['branch']}"
@@ -437,6 +439,11 @@ def build_messages(repo: dict, session: dict, message: str, attachments: list[di
         if noted:
             system += "\n\n" + noted
     user_mem, repo_mem, other_mem = _memories(repo["id"], message)  # one search per message
+    if repo["id"] != store.GENERAL:
+        from . import repo_refs
+        listed = repo_refs.prompt_block(repo["id"])
+        if listed:
+            system += "\n\n" + listed
     mem = _memory_block(repo_mem, other_mem)
     if mem:
         system += "\n\n" + mem
@@ -472,14 +479,26 @@ def _images(attachments: list[dict]) -> list[dict]:
     return out[:4]
 
 
+def chat_via() -> str:
+    """Who answers chats: "studio" (Hermes Studio's agent, which can read files) when Studio is set up,
+    else "model" (one call to the app's own model). UPSTREAM_CHAT=studio|model forces it. There is no
+    silent fallback: a chat set to Studio fails plainly when Studio is down."""
+    forced = os.environ.get("UPSTREAM_CHAT", "").strip().lower()
+    if forced in ("studio", "model"):
+        return forced
+    return "studio" if studio.settings()["enabled"] else "model"
+
+
 def chat(repo_id: str, message: str, session_id: str | None = None, attachments: list[dict] | None = None) -> dict:
-    """Send a chat message to the LLM and return {ok, reply, error, session}."""
+    """Send a chat message and return {ok, reply, error, session}."""
     repo = store.chat_owner(repo_id)
     if not repo:
         return {"ok": False, "error": "repo not found"}
     if not models_on():
         return {"ok": False, "error": MODELS_OFF, "reply": ""}
     session = store.get_session(repo_id, session_id)
+    if chat_via() == "studio":
+        return studio_chat.answer(repo_id, task_repo(repo, session), session, message, attachments)
     cfg = config()
     repo = task_repo(repo, session)
     messages = build_messages(repo, session, message, attachments)
