@@ -5,7 +5,8 @@ you set up, for the kinds of event you keep on:
 
   ntfy     UPSTREAM_NTFY_URL (e.g. https://ntfy.sh/my-secret-topic), UPSTREAM_NTFY_TOKEN if the topic is protected
   Gotify   UPSTREAM_GOTIFY_URL and UPSTREAM_GOTIFY_TOKEN (an application token)
-  webhook  UPSTREAM_NOTIFY_WEBHOOK: a JSON POST {event, level, title, message, url, repo, at}
+  webhook  UPSTREAM_NOTIFY_WEBHOOK: a JSON POST {event, level, title, message, url, repo, at};
+           UPSTREAM_NOTIFY_WEBHOOK_TOKEN, if set, goes as a Bearer token
 
 or the same on Settings -> Notifications (.env wins). A notification with a `key` is sent once: the same
 key again within DEDUPE_HOURS only updates the feed entry, so a request that waits for days doesn't ring
@@ -31,6 +32,7 @@ EVENTS = {
     "overseer": "The Overseer found something urgent",
     "stuck": "Work is stuck (an agent stopped, a claim ran out)",
     "daily": "The daily check had errors",
+    "upstream": "An upstream has new commits",
     "message": "An agent sent you a message",
 }
 DEFAULT_OFF = {"auto_approved", "task_done"}       # in the feed, not on the phone, unless you turn them on
@@ -162,7 +164,9 @@ def _deliver(entry: dict, s: dict) -> list[dict]:
                                                  json={"title": entry["title"], "message": entry["message"] + (f"\n{url}" if url else ""),
                                                        "priority": gotify_p, **({"extras": {"client::notification": {"click": {"url": url}}}} if url else {})}))
     if s["webhook_url"]:
-        attempt("webhook", lambda: requests.post(s["webhook_url"], timeout=15, json={**entry, "url": url}))
+        token = os.environ.get("UPSTREAM_NOTIFY_WEBHOOK_TOKEN")
+        headers = {"Authorization": f"Bearer {token}"} if token else None
+        attempt("webhook", lambda: requests.post(s["webhook_url"], timeout=15, json={**entry, "url": url}, headers=headers))
     entry["sent"] = results
     return results
 

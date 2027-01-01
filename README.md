@@ -299,6 +299,20 @@ Notifications (or in `.env`): ntfy (`UPSTREAM_NTFY_URL`, e.g.
 rings once, not every time it's seen again. `UPSTREAM_PUBLIC_URL` makes the
 notifications link back to the page.
 
+## Upstream watch
+
+Set `UPSTREAM_WATCH_HOURS=6` and the app looks at every fork on GitHub and your forge that often,
+the same way the Forks & mirrors page does. It only reads. When an upstream has commits you have
+not been told about, you get one notification listing those forks, with a short line from your
+local model on what is new (the newest commit titles when model calls are off). The same commits are
+never reported twice; if every channel fails, it tries again next round. `GET /api/watch` shows the
+last look, `POST /api/watch/run` looks now. Set a GitHub token in Settings → Accounts, or private
+repos are missed and GitHub's rate limit gets in the way.
+
+To send notifications to T.I.T.A.N's owner inbox, set
+`UPSTREAM_NOTIFY_WEBHOOK=http://<titan>:8130/api/hooks/notice` and
+`UPSTREAM_NOTIFY_WEBHOOK_TOKEN` to T.I.T.A.N's `TITAN_NOTICE_TOKEN`.
+
 ## Release wait
 
 An upstream sometimes publishes a bad change and fixes it a day later. Repo page →

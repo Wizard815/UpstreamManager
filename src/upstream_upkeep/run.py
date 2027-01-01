@@ -27,6 +27,8 @@ def main(default_port: int = 5000) -> None:
         sys.exit(repos_cli.main(sys.argv[2:]))
     memory.start_background()  # writes the log of each finished day that had activity
     references.start_background()  # keeps reference repos up to date (daily unless set otherwise)
+    from . import watch
+    watch.start_background()       # tells you when a fork's upstream moved (UPSTREAM_WATCH_HOURS)
     from . import overseer
     overseer.start_background()    # ranks the board, makes tasks of problems, keeps agents going
     port = int(os.environ.get("PORT", str(default_port)))
