@@ -37,7 +37,7 @@ from urllib.parse import urlparse
 from flask import Flask, jsonify, request, render_template_string, abort, send_file
 
 from . import (actions, autoapprove, board, issues, notify, overseer, agent_context, components, config, credentials, daily_check, edits, forge, github, gitops, hermes,
-               herdr, memory, orb, pull_report, references, registry, services, stacks, storage, store, studio, tasks, upstream_check, wiki, workflows, workspaces)
+               herdr, memory, orb, pull_report, references, registry, repo_refs, services, stacks, storage, store, studio, tasks, upstream_check, wiki, workflows, workshop, workspaces)
 from .store import settings as get_settings, save_settings
 
 flask_app = Flask(__name__)
@@ -1052,6 +1052,61 @@ def api_repo_sandbox(repo_id):
                                              timeout_seconds=int(d.get("timeout_seconds") or 900), keep=bool(d.get("keep")),
                                              purpose=f"Upstream Manager: {repo['name']}"))
     except (studio.StudioError, ValueError) as e:
+        return jsonify({"ok": False, "error": str(e)})
+
+
+# ------------------------------------------------------------ references under a repo
+@flask_app.route("/api/repo/<repo_id>/references")
+def api_repo_references(repo_id):
+    if not registry.get_repo(repo_id):
+        abort(404)
+    return jsonify({"ok": True, "items": repo_refs.items(repo_id)})
+
+
+@flask_app.route("/api/repo/<repo_id>/references", methods=["POST"])
+def api_repo_reference_add(repo_id):
+    """{url} clones a reference into this repo's library folder; {path} lists one already there."""
+    if not registry.get_repo(repo_id):
+        abort(404)
+    d = request.get_json(silent=True) or {}
+    url = str(d.get("url") or "").strip()
+    if (url.startswith(("/", "file:", "~")) or re.match(r"^[A-Za-z]:[\\/]", url)) and (denied := _user_only("Copying a repo from this machine")):
+        return denied
+    return _ref_call(repo_refs.add, repo_id, url, str(d.get("path") or ""))
+
+
+@flask_app.route("/api/repo/<repo_id>/references/remove", methods=["POST"])
+def api_repo_reference_remove(repo_id):
+    if not registry.get_repo(repo_id):
+        abort(404)
+    repo_refs.remove(repo_id, str((request.get_json(silent=True) or {}).get("path") or ""))
+    return jsonify({"ok": True})
+
+
+# ------------------------------------------------------------ test in workshop
+@flask_app.route("/api/repo/<repo_id>/workshop", methods=["POST"])
+def api_repo_workshop(repo_id):
+    """Run a command on the repo's committed files in a Workshop container. No network unless asked."""
+    repo = registry.get_repo(repo_id)
+    if not repo:
+        abort(404)
+    d = request.get_json(silent=True) or {}
+    # Workshop's "network on" also reaches the home network, so only you turn it on.
+    if d.get("network") is True and (denied := _user_only("Giving a test run the network")):
+        return denied
+    try:
+        return jsonify(workshop.start(repo, str(d.get("command") or ""), image=str(d.get("image") or ""),
+                                      packages=str(d.get("packages") or ""), network=d.get("network") is True,
+                                      minutes=int(d.get("minutes") or 15)))
+    except (workshop.WorkshopError, ValueError) as e:
+        return jsonify({"ok": False, "error": str(e)})
+
+
+@flask_app.route("/api/workshop/runs/<run_id>")
+def api_workshop_run(run_id):
+    try:
+        return jsonify(workshop.status(run_id))
+    except workshop.WorkshopError as e:
         return jsonify({"ok": False, "error": str(e)})
 
 

@@ -238,6 +238,65 @@ def run(message: str, workdir: str, instructions: str, session_id: str | None = 
     return sid
 
 
+CHAT_TIMEOUT = 900  # seconds one chat answer may take
+
+
+CHAT_FOLDER = "Upstream"  # the folder in Studio's chat list these chats go in
+
+
+def chat_folder() -> int | None:
+    """The id of Studio's "Upstream" chat folder, made if it isn't there. None when Studio can't
+    say: the chat then goes in the normal list."""
+    try:
+        for c in _req("GET", "/api/studio/session-categories").get("categories") or []:
+            if c.get("name") == CHAT_FOLDER and not c.get("parent_id"):
+                return c.get("id")
+        return (_req("POST", "/api/studio/session-categories", json={"name": CHAT_FOLDER}).get("category") or {}).get("id")
+    except (StudioError, AttributeError):
+        return None
+
+
+def ask(message: str, workdir: str, instructions: str, session_id: str) -> dict:
+    """One chat turn answered by Studio; blocks until the agent has answered.
+
+    source "chat" is what makes Studio treat it as a person's chat, so the agent asks before a risky
+    command (permission_mode "ask"). Any other source runs with full access.
+    Returns {"output": str} or {"waiting": True} when the agent stopped to ask for an approval."""
+    s = settings()
+    if not s["enabled"]:
+        raise StudioError("Chats run in Hermes Studio, and it isn't set up: turn it on in Settings → Hermes Studio")
+    body = {"input": message, "session_id": session_id, "workspace": workdir, "instructions": instructions,
+            "source": "chat", "permission_mode": "ask", "timeout_ms": CHAT_TIMEOUT * 1000}
+    if s["agent"]:
+        body["coding_agent_id"] = s["agent"]
+    # Upstream's own chats can use another model than Studio's default; unset means the default
+    if model := os.environ.get("UPSTREAM_CHAT_MODEL", "").strip():
+        body["model"] = model
+        if provider := os.environ.get("UPSTREAM_CHAT_PROVIDER", "").strip():
+            body["provider"] = provider
+    if (folder := chat_folder()) is not None:  # Studio reads this when it first makes the chat
+        body["category_id"] = folder
+    try:
+        r = requests.post(s["url"].rstrip("/") + "/api/studio/chat-run/runs", headers=_headers(), json=body,
+                          timeout=CHAT_TIMEOUT + 60)
+    except requests.RequestException as e:
+        raise StudioError(f"can't reach Hermes Studio at {s['url']} ({_why(e)})") from e
+    try:
+        data = r.json()
+    except ValueError:
+        data = {}
+    if r.status_code == 409 and data.get("status") == "requires_action":
+        return {"waiting": True, "output": data.get("output") or ""}
+    if r.status_code == 401:
+        raise StudioError("Studio wants a sign-in: open Upstream once in Studio's Upstream tab")
+    if r.status_code >= 400 or data.get("ok") is False:
+        raise StudioError(f"Studio said {r.status_code}: {data.get('error') or r.text[:300]}")
+    out = (data.get("output") or "").strip()
+    if not out:
+        raise StudioError("Studio returned no answer")
+    return {"output": out}
+
+
 def run_state(session_id: str) -> dict:
     with _LOCK:
         return dict(_RUNS.get(session_id) or {"running": False, "error": None})

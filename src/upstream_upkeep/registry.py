@@ -366,7 +366,13 @@ def repo_summary() -> list[dict]:
         return list(pool.map(_summary, repos))
 
 
+def _link(url: str | None) -> str | None:
+    """A remote's address to show: any login written into it is left out."""
+    return re.sub(r"^([a-z+]+://)[^/@]*@", r"\1", url) if url else None
+
+
 def _summary(repo: dict) -> dict:
+    from . import repo_refs  # references.py imports this module
     ups, conflicts, error = [], [], None
     if not gitops.is_git_repo(repo["path"]):
         error = f"{repo['path']} is missing or no longer a git repository (moved or deleted?)"
@@ -395,6 +401,11 @@ def _summary(repo: dict) -> dict:
         "upstream_details": ups,
         "components": _component_summary(repo),
         "upstreams": [u["name"] for u in repo.get("upstreams", [])],
+        # what the list shows as the repo's root: its link, then its upstreams and references
+        "link": None if error else _link(gitops.remotes(repo["path"]).get("origin")),
+        "upstream_links": [{"name": u["name"], "url": _link(u.get("url"))} for u in repo.get("upstreams", [])],
+        "references": [{"path": r["path"], "url": _link(r["url"]), "state": r["state"], "missing": r["missing"]}
+                       for r in repo_refs.items(repo["id"])],
         "last_commit": commits[0] if commits else None,
         "integration": repo.get("integration"),
         "groups": repo.get("groups") or [],
